@@ -13,6 +13,7 @@ import { useAccountStore } from '@/stores/account'
 import { useAppStore } from '@/stores/app'
 import { SCENE_BRAND, useSceneStore } from '@/stores/scene'
 import { useStatusStore } from '@/stores/status'
+import { useToastStore } from '@/stores/toast'
 import { useUserStore } from '@/stores/user'
 
 const accountStore = useAccountStore()
@@ -20,12 +21,37 @@ const statusStore = useStatusStore()
 const appStore = useAppStore()
 const sceneStore = useSceneStore()
 const userStore = useUserStore()
+const toast = useToastStore()
 const route = useRoute()
 const router = useRouter()
 const { currentAccount } = storeToRefs(accountStore)
 const { status, realtimeConnected } = storeToRefs(statusStore)
 const { sidebarOpen } = storeToRefs(appStore)
 const { scene } = storeToRefs(sceneStore)
+const { token } = storeToRefs(userStore)
+
+const tokenExpanded = ref(true)
+const tokenVisible = ref(false)
+
+async function copyToken() {
+  const value = String(token.value || '')
+  if (!value)
+    return
+  try {
+    await navigator.clipboard.writeText(value)
+  }
+  catch {
+    const textarea = document.createElement('textarea')
+    textarea.value = value
+    textarea.style.position = 'fixed'
+    textarea.style.opacity = '0'
+    document.body.appendChild(textarea)
+    textarea.select()
+    document.execCommand('copy')
+    document.body.removeChild(textarea)
+  }
+  toast.success('Token 已复制')
+}
 
 const systemConnected = ref(true)
 const serverUptimeBase = ref(0)
@@ -328,6 +354,40 @@ watch(
     </button>
 
     <div class="farm-sidebar-footer">
+      <section class="farm-token-card" aria-label="我的 Token">
+        <button
+          type="button"
+          class="farm-token-head"
+          :aria-expanded="tokenExpanded"
+          aria-controls="farm-token-body"
+          @click="tokenExpanded = !tokenExpanded"
+        >
+          <span class="farm-token-key" aria-hidden="true">KEY</span>
+          <span class="farm-token-title">我的 Token</span>
+          <span :class="tokenExpanded ? 'i-carbon-chevron-up' : 'i-carbon-chevron-down'" class="farm-token-chevron" aria-hidden="true" />
+        </button>
+        <div v-show="tokenExpanded" id="farm-token-body" class="farm-token-body">
+          <div class="farm-token-actions">
+            <button
+              type="button"
+              class="farm-token-action"
+              :aria-label="tokenVisible ? '隐藏 Token' : '显示 Token'"
+              :aria-pressed="tokenVisible"
+              @click="tokenVisible = !tokenVisible"
+            >
+              <span :class="tokenVisible ? 'i-carbon-view-off' : 'i-carbon-view'" aria-hidden="true" />
+              <span>{{ tokenVisible ? '隐藏' : '显示' }}</span>
+            </button>
+            <button type="button" class="farm-token-action" :disabled="!token" aria-label="复制 Token" @click="copyToken">
+              <span class="i-carbon-copy" aria-hidden="true" />
+              <span>复制</span>
+            </button>
+          </div>
+          <div class="farm-token-value" :class="{ 'is-visible': tokenVisible }" :title="tokenVisible ? '我的 Token' : '点击显示 Token'" @click="tokenVisible = !tokenVisible">
+            {{ token ? (tokenVisible ? token : '••••••••••••••••••') : '暂无 Token' }}
+          </div>
+        </div>
+      </section>
       <div class="flex items-center justify-between gap-2 text-xs">
         <span class="flex items-center gap-2">
           <span class="h-2 w-2 rounded-full" :class="[connectionStatus.color, { 'animate-pulse': connectionStatus.pulse }]" />
@@ -537,6 +597,106 @@ watch(
   margin-top: 10px;
   padding: 12px 8px 0;
   border-top: 1px solid var(--surface-border);
+}
+.farm-token-card {
+  margin-bottom: 12px;
+  padding: 9px 10px 10px;
+  border: 1px solid var(--surface-border);
+  border-radius: 12px;
+  background: var(--surface-1);
+  box-shadow: var(--surface-shadow-soft);
+}
+.farm-token-head {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  width: 100%;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: var(--theme-text);
+  text-align: left;
+  cursor: pointer;
+}
+.farm-token-head:focus-visible,
+.farm-token-action:focus-visible {
+  outline: 2px solid var(--theme-primary);
+  outline-offset: 2px;
+}
+.farm-token-key {
+  color: var(--theme-primary);
+  font-size: 10px;
+  font-weight: 700;
+  letter-spacing: 0.04em;
+  line-height: 1;
+}
+.farm-token-title {
+  flex: 1;
+  min-width: 0;
+  font-size: 12px;
+  font-weight: 600;
+  line-height: 1.4;
+}
+.farm-token-chevron {
+  flex: none;
+  color: var(--muted-text);
+  font-size: 14px;
+}
+.farm-token-body {
+  margin-top: 9px;
+}
+.farm-token-actions {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin-bottom: 8px;
+}
+.farm-token-action {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 2px 4px;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--muted-text);
+  font-size: 11px;
+  line-height: 1.4;
+  cursor: pointer;
+  transition:
+    color 0.15s,
+    background 0.15s;
+}
+.farm-token-action:hover:not(:disabled) {
+  color: var(--theme-primary);
+  background: color-mix(in srgb, var(--theme-primary) 8%, transparent);
+}
+.farm-token-action:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+.farm-token-action > span:first-child {
+  font-size: 14px;
+}
+.farm-token-value {
+  min-height: 30px;
+  padding: 7px 10px;
+  border-radius: 8px;
+  background: var(--surface-2);
+  color: var(--muted-text);
+  font-family: var(--ui-font-mono, ui-monospace, SFMono-Regular, Menlo, Consolas, monospace);
+  font-size: 11px;
+  line-height: 1.5;
+  letter-spacing: 0.14em;
+  word-break: break-all;
+  cursor: pointer;
+  user-select: all;
+}
+.farm-token-value.is-visible {
+  color: var(--theme-text);
+  font-size: 10.5px;
+  letter-spacing: 0;
 }
 @media (min-width: 1024px) {
   .farm-sidebar {
