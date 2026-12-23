@@ -25,6 +25,17 @@ const remainingAttempts = ref<number | null>(null)
 const capsLockOn = ref(false)
 const shaking = ref(false)
 const mustChangePassword = ref(false)
+const helpMode = ref<'renew' | 'reset' | null>(null)
+const helpLoading = ref(false)
+const helpError = ref('')
+const helpSuccess = ref('')
+const renewUsername = ref('')
+const renewCard = ref('')
+const resetStep = ref<1 | 2>(1)
+const resetUsername = ref('')
+const resetCard = ref('')
+const resetNewPassword = ref('')
+const resetConfirmPassword = ref('')
 const cardRef = ref<HTMLElement | null>(null)
 const passwordRef = ref<{ focus: () => void, select: () => void } | null>(null)
 
@@ -122,6 +133,143 @@ function clearError() {
   errorField.value = ''
   errorMessage.value = ''
   remainingAttempts.value = null
+}
+
+function formatHelpTime(ts?: number | null): string {
+  if (!ts) return ''
+  const d = new Date(ts)
+  if (Number.isNaN(d.getTime())) return ''
+  const p = (n: number) => String(n).padStart(2, '0')
+  return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())} ${p(d.getHours())}:${p(d.getMinutes())}`
+}
+
+function openHelp(mode: 'renew' | 'reset') {
+  helpMode.value = mode
+  helpError.value = ''
+  helpSuccess.value = ''
+  resetStep.value = 1
+  resetNewPassword.value = ''
+  resetConfirmPassword.value = ''
+  if (mode === 'renew') {
+    renewUsername.value = username.value
+    renewCard.value = ''
+  }
+  else {
+    resetUsername.value = username.value
+    resetCard.value = ''
+  }
+}
+
+function closeHelp() {
+  if (helpLoading.value) return
+  helpMode.value = null
+  helpError.value = ''
+  helpSuccess.value = ''
+}
+
+async function submitRenewHelp() {
+  if (helpLoading.value) return
+  helpError.value = ''
+  helpSuccess.value = ''
+  if (!renewUsername.value.trim()) {
+    helpError.value = '请输入用户名'
+    return
+  }
+  if (!renewCard.value.trim()) {
+    helpError.value = '请输入续费卡密'
+    return
+  }
+  helpLoading.value = true
+  try {
+    const res: any = await api.post('/api/public/renew', {
+      username: renewUsername.value.trim(),
+      cardCode: renewCard.value.trim(),
+    })
+    const data = res.data?.data || {}
+    if (data.cardType === 'quota') {
+      helpSuccess.value = `续费成功，账号配额已增加至 ${data.user?.accountQuota ?? ''}`
+    }
+    else if (data.user?.expiresAt === null || data.user?.expiresAt === undefined) {
+      helpSuccess.value = '续费成功，账号已变为永久有效'
+    }
+    else {
+      helpSuccess.value = `续费成功，有效期至 ${formatHelpTime(data.user.expiresAt)}`
+    }
+    renewCard.value = ''
+  }
+  catch (e: any) {
+    helpError.value = getApiErrorMessage(e, '续费失败，请检查用户名和卡密')
+  }
+  finally {
+    helpLoading.value = false
+  }
+}
+
+async function submitResetHelp() {
+  if (helpLoading.value) return
+  helpError.value = ''
+  helpSuccess.value = ''
+  if (resetStep.value === 1) {
+    if (!resetUsername.value.trim()) {
+      helpError.value = '请输入用户名'
+      return
+    }
+    if (!resetCard.value.trim()) {
+      helpError.value = '请输入注册或续费时使用过的卡密'
+      return
+    }
+    helpLoading.value = true
+    try {
+      await api.post('/api/public/reset-password/verify', {
+        username: resetUsername.value.trim(),
+        cardCode: resetCard.value.trim(),
+      })
+      resetStep.value = 2
+    }
+    catch (e: any) {
+      helpError.value = getApiErrorMessage(e, '用户名或卡密验证失败')
+    }
+    finally {
+      helpLoading.value = false
+    }
+    return
+  }
+  if (!resetNewPassword.value || resetNewPassword.value.length < 6) {
+    helpError.value = '新密码长度至少 6 位'
+    return
+  }
+  if (!/[a-z]/.test(resetNewPassword.value) && !/[A-Z]/.test(resetNewPassword.value)) {
+    helpError.value = '新密码需包含字母'
+    return
+  }
+  if (!/\d/.test(resetNewPassword.value)) {
+    helpError.value = '新密码需包含数字'
+    return
+  }
+  if (resetNewPassword.value !== resetConfirmPassword.value) {
+    helpError.value = '两次输入的新密码不一致'
+    return
+  }
+  helpLoading.value = true
+  try {
+    await api.post('/api/public/reset-password/confirm', {
+      username: resetUsername.value.trim(),
+      cardCode: resetCard.value.trim(),
+      newPassword: resetNewPassword.value,
+    })
+    helpSuccess.value = '密码重置成功，请使用新密码登录'
+    resetStep.value = 1
+    resetNewPassword.value = ''
+    resetConfirmPassword.value = ''
+    resetCard.value = ''
+    password.value = ''
+  }
+  catch (e: any) {
+    helpError.value = getApiErrorMessage(e, '重置密码失败')
+  }
+  finally {
+    helpLoading.value = false
+  }
 }
 
 async function handleSubmit() {
@@ -337,6 +485,15 @@ onBeforeUnmount(() => clearInterval(ticker))
               注册新账号
             </RouterLink>
           </div>
+          <div class="help-row">
+            <button type="button" class="help-link" @click="openHelp('renew')">
+              账号续费
+            </button>
+            <span class="help-sep">·</span>
+            <button type="button" class="help-link" @click="openHelp('reset')">
+              忘记密码
+            </button>
+          </div>
         </form>
 
         <footer class="card-footer">
@@ -364,6 +521,71 @@ onBeforeUnmount(() => clearInterval(ticker))
         </p>
       </div>
     </section>
+
+    <div v-if="helpMode" class="help-mask" @click.self="closeHelp">
+      <div class="help-modal" role="dialog" aria-modal="true">
+        <header class="help-modal__head">
+          <div>
+            <h2>{{ helpMode === 'renew' ? '账号续费' : '忘记密码' }}</h2>
+            <p v-if="helpMode === 'renew'">输入用户名和卡密：时间卡会增加有效期，额度卡会增加账号配额。</p>
+            <p v-else>使用注册或续费时使用过的卡密验证身份，然后设置新密码。</p>
+          </div>
+          <button type="button" class="help-close" :disabled="helpLoading" aria-label="关闭" @click="closeHelp">
+            <span class="i-carbon-close" />
+          </button>
+        </header>
+
+        <form v-if="helpMode === 'renew'" class="help-form" @submit.prevent="submitRenewHelp">
+          <label class="help-field">
+            <span>用户名</span>
+            <BaseInput v-model="renewUsername" placeholder="请输入用户名" autocomplete="username" />
+          </label>
+          <label class="help-field">
+            <span>续费卡密</span>
+            <BaseInput v-model="renewCard" placeholder="QF-XXXX-XXXX-XXXX" autocomplete="off" />
+          </label>
+          <div v-if="helpError" class="help-message help-message--error">
+            <span class="i-carbon-warning-alt" /> {{ helpError }}
+          </div>
+          <div v-if="helpSuccess" class="help-message help-message--success">
+            <span class="i-carbon-checkmark-filled" /> {{ helpSuccess }}
+          </div>
+          <button type="submit" class="help-submit" :disabled="helpLoading">
+            {{ helpLoading ? '核销中…' : '确认续费' }}
+          </button>
+        </form>
+
+        <form v-else class="help-form" @submit.prevent="submitResetHelp">
+          <label class="help-field">
+            <span>用户名</span>
+            <BaseInput v-model="resetUsername" placeholder="请输入用户名" autocomplete="username" :disabled="resetStep === 2" />
+          </label>
+          <label class="help-field">
+            <span>注册/续费卡密</span>
+            <BaseInput v-model="resetCard" placeholder="QF-XXXX-XXXX-XXXX" autocomplete="off" :disabled="resetStep === 2" />
+          </label>
+          <template v-if="resetStep === 2">
+            <label class="help-field">
+              <span>新密码</span>
+              <BaseInput v-model="resetNewPassword" type="password" placeholder="至少 6 位，包含字母和数字" autocomplete="new-password" />
+            </label>
+            <label class="help-field">
+              <span>确认新密码</span>
+              <BaseInput v-model="resetConfirmPassword" type="password" placeholder="再次输入新密码" autocomplete="new-password" />
+            </label>
+          </template>
+          <div v-if="helpError" class="help-message help-message--error">
+            <span class="i-carbon-warning-alt" /> {{ helpError }}
+          </div>
+          <div v-if="helpSuccess" class="help-message help-message--success">
+            <span class="i-carbon-checkmark-filled" /> {{ helpSuccess }}
+          </div>
+          <button type="submit" class="help-submit" :disabled="helpLoading">
+            {{ helpLoading ? '处理中…' : resetStep === 1 ? '验证卡密' : '重置密码' }}
+          </button>
+        </form>
+      </div>
+    </div>
   </main>
 </template>
 
@@ -930,5 +1152,153 @@ onBeforeUnmount(() => clearInterval(ticker))
   .submit-btn__spinner {
     animation: none;
   }
+}
+.help-row {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  margin-top: 8px;
+  font-size: 12px;
+  color: var(--muted-text);
+}
+
+.help-sep {
+  opacity: 0.5;
+}
+
+.help-link {
+  border: 0;
+  background: transparent;
+  padding: 2px 4px;
+  color: var(--accent, #2563eb);
+  font-size: 12px;
+  cursor: pointer;
+}
+
+.help-link:hover {
+  text-decoration: underline;
+}
+
+.help-mask {
+  position: fixed;
+  inset: 0;
+  z-index: 100;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 20px;
+  background: rgba(15, 23, 42, 0.5);
+  backdrop-filter: blur(3px);
+}
+
+.help-modal {
+  width: min(420px, 100%);
+  border: 1px solid var(--glass-border);
+  border-radius: 16px;
+  background: var(--surface-1);
+  color: var(--theme-text);
+  box-shadow: var(--glass-edge), var(--glass-shadow);
+  overflow: hidden;
+}
+
+.help-modal__head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 18px 20px 12px;
+  border-bottom: 1px solid var(--surface-border);
+}
+
+.help-modal__head h2 {
+  margin: 0 0 4px;
+  font-size: 17px;
+}
+
+.help-modal__head p {
+  margin: 0;
+  font-size: 12px;
+  line-height: 1.55;
+  color: var(--muted-text);
+}
+
+.help-close {
+  display: inline-flex;
+  width: 28px;
+  height: 28px;
+  align-items: center;
+  justify-content: center;
+  flex: 0 0 auto;
+  border: 0;
+  border-radius: 7px;
+  background: transparent;
+  color: var(--muted-text);
+  cursor: pointer;
+}
+
+.help-close:hover:not(:disabled) {
+  background: rgba(120, 120, 120, 0.12);
+  color: var(--theme-text);
+}
+
+.help-form {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  padding: 16px 20px 20px;
+}
+
+.help-field {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  font-size: 12px;
+  color: var(--muted-text);
+}
+
+.help-field > span {
+  font-weight: 600;
+  color: var(--theme-text);
+}
+
+.help-message {
+  display: flex;
+  align-items: flex-start;
+  gap: 6px;
+  padding: 8px 10px;
+  border-radius: 8px;
+  font-size: 12px;
+  line-height: 1.5;
+}
+
+.help-message--error {
+  background: rgba(239, 68, 68, 0.1);
+  color: #dc2626;
+}
+
+.help-message--success {
+  background: rgba(16, 185, 129, 0.12);
+  color: #059669;
+}
+
+.help-submit {
+  height: 38px;
+  border: 0;
+  border-radius: 10px;
+  background: #2563eb;
+  color: #fff;
+  font-size: 13px;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.help-submit:hover:not(:disabled) {
+  background: #1d4ed8;
+}
+
+.help-submit:disabled {
+  opacity: 0.6;
+  cursor: wait;
 }
 </style>
