@@ -30,11 +30,11 @@ function mountAuthRoutes(app: Application, ctx: AdminContext): void {
     });
 
     app.post('/api/register', (req: Request, res: Response) => {
-        const { username, password } = req.body || {};
-        if (!username || !password) {
-            return res.status(400).json({ ok: false, error: '请输入用户名和密码' });
+        const { username, password, cardKey } = req.body || {};
+        if (!username || !password || !cardKey) {
+            return res.status(400).json({ ok: false, error: '请输入用户名、密码和卡密' });
         }
-        const result = userStore.registerUser(String(username), String(password));
+        const result = userStore.registerUser(String(username), String(password), String(cardKey));
         if (!result.ok) return res.status(400).json({ ok: false, error: result.error });
         adminLogger.info('新用户注册', { username: result.data?.username, ip: getClientIp(req) });
         return res.status(201).json({ ok: true, data: result.data, message: '注册成功，请登录' });

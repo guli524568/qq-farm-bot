@@ -30,9 +30,10 @@ function mountAdminUserRoutes(app: Application, ctx: AdminContext): void {
 
     app.post('/api/admin/users', requireAdmin, (req: Request, res: Response) => {
         try {
-            const { username, password, role } = req.body || {};
+            const { username, password, quota } = req.body || {};
             if (!username || !password) return res.status(400).json({ ok: false, error: '请输入用户名和密码' });
-            const result = userStore.createUserByAdmin(String(username), String(password), role === 'admin' ? 'admin' : 'user');
+            // 管理端创建的用户固定为普通用户，配额默认 1，可在卡密管理中按需生成更高配额。
+            const result = userStore.createUserByAdmin(String(username), String(password), quota);
             if (!result.ok) return res.status(400).json({ ok: false, error: result.error });
             res.status(201).json({ ok: true, data: result.data });
         } catch (e: any) {
@@ -99,6 +100,35 @@ function mountAdminUserRoutes(app: Application, ctx: AdminContext): void {
             const moved = store.transferAccountsOwnership(targetId, String(auth.userId || 'admin'));
             revokeUserSessions(ctx, targetId);
             res.json({ ok: true, data: { user: result.data, deletedAccounts: deleteAccounts ? owned.length : 0, transferredAccounts: moved } });
+        } catch (e: any) {
+            handleApiError(res, e);
+        }
+    });
+
+    app.get('/api/admin/card-keys', requireAdmin, (_req: Request, res: Response) => {
+        try {
+            res.json({ ok: true, data: { cards: userStore.listCardKeys() } });
+        } catch (e: any) {
+            handleApiError(res, e);
+        }
+    });
+
+    app.post('/api/admin/card-keys', requireAdmin, (req: Request, res: Response) => {
+        try {
+            const auth: any = (req as any).authUser || getCurrentAuth() || {};
+            const result = userStore.createCardKeyByAdmin(req.body || {}, String(auth.userId || 'admin'));
+            if (!result.ok) return res.status(400).json({ ok: false, error: result.error });
+            res.status(201).json({ ok: true, data: result.data });
+        } catch (e: any) {
+            handleApiError(res, e);
+        }
+    });
+
+    app.delete('/api/admin/card-keys/:id', requireAdmin, (req: Request, res: Response) => {
+        try {
+            const result = userStore.deleteCardKeyByAdmin(String(req.params.id || ''));
+            if (!result.ok) return res.status(404).json({ ok: false, error: result.error });
+            res.json({ ok: true, data: result.data });
         } catch (e: any) {
             handleApiError(res, e);
         }
