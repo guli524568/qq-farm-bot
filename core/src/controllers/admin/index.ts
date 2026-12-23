@@ -15,6 +15,8 @@ const { createModuleLogger } = require('../../services/logger');
 
 const { createAdminContext } = require('./context');
 const { mountAuthRoutes } = require('./auth-routes');
+const { mountAdminUserRoutes } = require('./admin-user-routes');
+const { requireAdmin } = require('./middleware');
 const { mountAccountRoutes } = require('./account-routes');
 const { mountFarmRoutes } = require('./farm-routes');
 const { mountFriendRoutes } = require('./friend-routes');
@@ -198,6 +200,31 @@ function startAdminServer(dataProvider: any): void {
 
     // Mount route modules
     mountAuthRoutes(app, ctx);
+    mountAdminUserRoutes(app, ctx);
+
+    // 全局设置/系统维护类接口仅管理员可访问；普通用户只管理自己名下的农场账号。
+    const ADMIN_ONLY_PREFIXES = [
+        '/api/admin/',
+        '/api/panel-notifications',
+        '/api/program-update',
+        '/api/debug/',
+        '/api/system/game-resources',
+        '/api/system/plant-images',
+        '/api/settings/qq-bot-push',
+        '/api/settings/offline-reminder',
+        '/api/settings/system-config',
+        '/api/settings/login-config',
+        '/api/settings/device-presets',
+        '/api/settings/default-plan',
+        '/api/settings/theme',
+    ];
+    app.use((req: any, res: any, next: any) => {
+        const reqPath = String(req.path || '');
+        if (ADMIN_ONLY_PREFIXES.some(prefix => reqPath === prefix || reqPath.startsWith(prefix))) {
+            return requireAdmin(req, res, next);
+        }
+        return next();
+    });
     mountWxLoginRoutes(app, ctx);
     mountQqLoginRoutes(app, ctx);
     mountFarmRoutes(app, ctx);
@@ -267,7 +294,11 @@ function startAdminServer(dataProvider: any): void {
                 status: clientStatus,
                 error: String(err?.message || err),
             });
-            const message = err?.type === 'entity.too.large' ? '请求体过大' : '请求体不是合法 JSON';
+            const message = err?.type === 'entity.too.large'
+                ? '请求体过大'
+                : err?.type === 'entity.parse.failed'
+                    ? '请求体不是合法 JSON'
+                    : String(err?.message || '请求错误');
             res.status(clientStatus).json({ ok: false, error: message });
             return;
         }
