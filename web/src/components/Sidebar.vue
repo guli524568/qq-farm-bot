@@ -13,11 +13,13 @@ import { useAccountStore } from '@/stores/account'
 import { useAppStore } from '@/stores/app'
 import { SCENE_BRAND, useSceneStore } from '@/stores/scene'
 import { useStatusStore } from '@/stores/status'
+import { useUserStore } from '@/stores/user'
 
 const accountStore = useAccountStore()
 const statusStore = useStatusStore()
 const appStore = useAppStore()
 const sceneStore = useSceneStore()
+const userStore = useUserStore()
 const route = useRoute()
 const router = useRouter()
 const { currentAccount } = storeToRefs(accountStore)
@@ -63,6 +65,7 @@ async function refreshStatusFallback() {
 
 onMounted(() => {
   accountStore.fetchAccounts()
+  userStore.fetchUserInfo()
   checkConnection()
 })
 
@@ -132,7 +135,7 @@ interface NavItem {
   active: boolean
 }
 
-const farmItems = computed<NavItem[]>(() => visibleMenuRoutes().map(item => ({
+const farmItems = computed<NavItem[]>(() => visibleMenuRoutes(userStore.isAdmin).map(item => ({
   key: item.name,
   to: menuLink(item),
   label: item.label,
