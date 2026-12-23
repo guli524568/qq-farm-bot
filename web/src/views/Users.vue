@@ -1194,7 +1194,7 @@ onMounted(async () => {
   gap: 6px;
   padding: 4px;
   border-radius: 12px;
-  background: var(--bg-subtle, rgba(120, 120, 120, 0.08));
+  background: var(--surface-2);
   align-self: flex-start;
 }
 
@@ -1218,7 +1218,7 @@ onMounted(async () => {
 }
 
 .tab-btn.active {
-  background: var(--bg-card, #fff);
+  background: var(--surface-1);
   color: var(--text-primary);
   box-shadow: 0 2px 8px rgba(0, 0, 0, 0.08);
 }
@@ -1236,8 +1236,8 @@ onMounted(async () => {
 }
 
 .panel-card {
-  background: var(--bg-card, #fff);
-  border: 1px solid var(--border-subtle, rgba(120, 120, 120, 0.16));
+  background: var(--surface-1);
+  border: 1px solid var(--surface-border);
   border-radius: 14px;
   padding: 18px 20px;
   box-shadow: 0 2px 10px rgba(0, 0, 0, 0.02);
@@ -1262,8 +1262,8 @@ onMounted(async () => {
   display: flex;
   flex-direction: column;
   gap: 4px;
-  background: var(--bg-card, #fff);
-  border: 1px solid var(--border-subtle, rgba(120, 120, 120, 0.16));
+  background: var(--surface-1);
+  border: 1px solid var(--surface-border);
   border-radius: 14px;
   padding: 14px 16px;
 }
@@ -1282,7 +1282,7 @@ onMounted(async () => {
 
 .stat-sub {
   font-size: 11px;
-  color: var(--text-tertiary, var(--text-secondary));
+  color: var(--muted-text);
 }
 
 .text-emerald {
@@ -1394,9 +1394,9 @@ onMounted(async () => {
   width: 100%;
   height: 36px;
   padding: 0 10px;
-  border: 1px solid var(--border-subtle, rgba(120, 120, 120, 0.25));
+  border: 1px solid var(--surface-border);
   border-radius: 9px;
-  background: var(--bg-input, transparent);
+  background: var(--input-bg);
   color: var(--text-primary);
   font-size: 13px;
   outline: none;
@@ -1481,7 +1481,7 @@ onMounted(async () => {
 .btn-ghost {
   background: transparent;
   color: var(--text-secondary);
-  border-color: var(--border-subtle, rgba(120, 120, 120, 0.24));
+  border-color: var(--surface-border);
 }
 
 .btn-ghost:hover:not(:disabled) {
@@ -1517,9 +1517,9 @@ onMounted(async () => {
   justify-content: space-between;
   gap: 18px;
   padding: 14px;
-  border: 1px solid var(--border-subtle, rgba(120, 120, 120, 0.16));
+  border: 1px solid var(--surface-border);
   border-radius: 12px;
-  background: var(--bg-subtle, rgba(120, 120, 120, 0.035));
+  background: var(--surface-2);
 }
 
 .user-main {
@@ -1637,8 +1637,8 @@ onMounted(async () => {
   gap: 6px;
   padding: 4px 9px;
   border-radius: 8px;
-  background: var(--bg-card, #fff);
-  border: 1px solid var(--border-subtle, rgba(120, 120, 120, 0.12));
+  background: var(--surface-1);
+  border: 1px solid var(--surface-border);
   font-size: 11px;
 }
 
@@ -1698,7 +1698,7 @@ onMounted(async () => {
   display: inline-flex;
   padding: 3px;
   border-radius: 9px;
-  background: var(--bg-subtle, rgba(120, 120, 120, 0.08));
+  background: var(--surface-2);
 }
 
 .segmented button {
@@ -1712,7 +1712,7 @@ onMounted(async () => {
 }
 
 .segmented button.active {
-  background: var(--bg-card, #fff);
+  background: var(--surface-1);
   color: var(--text-primary);
   font-weight: 600;
   box-shadow: 0 1px 4px rgba(0, 0, 0, 0.08);
@@ -1741,7 +1741,7 @@ onMounted(async () => {
 .table-wrap {
   width: 100%;
   overflow-x: auto;
-  border: 1px solid var(--border-subtle, rgba(120, 120, 120, 0.14));
+  border: 1px solid var(--surface-border);
   border-radius: 11px;
 }
 
@@ -1755,16 +1755,16 @@ onMounted(async () => {
 .data-table th {
   text-align: left;
   padding: 10px 10px;
-  background: var(--bg-subtle, rgba(120, 120, 120, 0.06));
+  background: var(--surface-2);
   color: var(--text-secondary);
   font-weight: 600;
   white-space: nowrap;
-  border-bottom: 1px solid var(--border-subtle, rgba(120, 120, 120, 0.14));
+  border-bottom: 1px solid var(--surface-border);
 }
 
 .data-table td {
   padding: 10px 10px;
-  border-bottom: 1px solid var(--border-subtle, rgba(120, 120, 120, 0.1));
+  border-bottom: 1px solid var(--surface-border);
   color: var(--text-primary);
   vertical-align: middle;
 }
@@ -1900,7 +1900,7 @@ onMounted(async () => {
   display: flex;
   flex-direction: column;
   border-radius: 16px;
-  background: var(--bg-card, #fff);
+  background: var(--surface-1);
   color: var(--text-primary);
   box-shadow: 0 24px 70px rgba(0, 0, 0, 0.28);
   overflow: hidden;
@@ -1916,7 +1916,7 @@ onMounted(async () => {
   justify-content: space-between;
   gap: 14px;
   padding: 18px 20px 12px;
-  border-bottom: 1px solid var(--border-subtle, rgba(120, 120, 120, 0.12));
+  border-bottom: 1px solid var(--surface-border);
 }
 
 .modal-head h3 {
@@ -1944,7 +1944,7 @@ onMounted(async () => {
   justify-content: flex-end;
   gap: 8px;
   padding: 12px 20px 16px;
-  border-top: 1px solid var(--border-subtle, rgba(120, 120, 120, 0.12));
+  border-top: 1px solid var(--surface-border);
 }
 
 .form-field {
@@ -1999,7 +1999,7 @@ onMounted(async () => {
   align-items: center;
   gap: 9px;
   padding: 11px;
-  border: 1px solid var(--border-subtle, rgba(120, 120, 120, 0.22));
+  border: 1px solid var(--surface-border);
   border-radius: 11px;
   cursor: pointer;
   transition: all 0.15s ease;
@@ -2052,7 +2052,7 @@ onMounted(async () => {
   gap: 4px;
   padding: 10px 12px;
   border-radius: 10px;
-  background: var(--bg-subtle, rgba(120, 120, 120, 0.06));
+  background: var(--surface-2);
 }
 
 .renew-summary span {
