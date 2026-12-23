@@ -1,0 +1,672 @@
+<script setup lang="ts">
+import { computed, onMounted, ref } from 'vue'
+import api, { getApiErrorMessage } from '@/api'
+import BaseInput from '@/components/ui/BaseInput.vue'
+import { useToastStore } from '@/stores/toast'
+import { useUserStore } from '@/stores/user'
+
+interface AdminUser {
+  id: string
+  username: string
+  role: 'admin' | 'user'
+  status: 'active' | 'disabled'
+  createdAt: number
+  updatedAt: number
+  lastLoginAt?: number
+  mustChangePassword?: boolean
+  accountCount: number
+  accounts: Array<{ id: string, name: string, platform: string }>
+}
+
+const toast = useToastStore()
+const userStore = useUserStore()
+const loading = ref(false)
+const users = ref<AdminUser[]>([])
+const allowRegistration = ref(true)
+const savingRegistration = ref(false)
+
+const createForm = ref({ username: '', password: '', role: 'user' as 'user' | 'admin' })
+const creating = ref(false)
+
+const resetTarget = ref('')
+const resetPassword = ref('')
+const resetting = ref(false)
+
+const activeUsers = computed(() => users.value.filter(user => user.status === 'active').length)
+const adminUsers = computed(() => users.value.filter(user => user.role === 'admin').length)
+const totalAccounts = computed(() => users.value.reduce((sum, user) => sum + (user.accountCount || 0), 0))
+
+function formatTime(value?: number) {
+  if (!value) return '—'
+  const date = new Date(value)
+  if (Number.isNaN(date.getTime())) return '—'
+  const pad = (n: number) => String(n).padStart(2, '0')
+  return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())} ${pad(date.getHours())}:${pad(date.getMinutes())}`
+}
+
+async function loadUsers(silent = false) {
+  if (!userStore.isAdmin) return
+  if (!silent) loading.value = true
+  try {
+    const res = await api.get('/api/admin/users')
+    if (res.data.ok) {
+      users.value = res.data.data.users || []
+      allowRegistration.value = res.data.data.settings?.allowRegistration !== false
+    }
+    else {
+      toast.error(res.data.error || '加载用户列表失败')
+    }
+  }
+  catch (e: any) {
+    toast.error(getApiErrorMessage(e, '加载用户列表失败'))
+  }
+  finally {
+    loading.value = false
+  }
+}
+
+async function toggleRegistration(event: Event) {
+  const checked = (event.target as HTMLInputElement).checked
+  savingRegistration.value = true
+  try {
+    const res = await api.post('/api/admin/registration-settings', { allowRegistration: checked })
+    if (res.data.ok) {
+      allowRegistration.value = res.data.data.allowRegistration !== false
+      toast.success(allowRegistration.value ? '已开启新用户注册' : '已关闭新用户注册')
+    }
+  }
+  catch (e: any) {
+    allowRegistration.value = !checked
+    toast.error(getApiErrorMessage(e, '保存注册开关失败'))
+  }
+  finally {
+    savingRegistration.value = false
+  }
+}
+
+async function createUser() {
+  if (creating.value) return
+  const username = createForm.value.username.trim()
+  if (!username || !createForm.value.password) {
+    toast.warning('请输入用户名和密码')
+    return
+  }
+  creating.value = true
+  try {
+    const res = await api.post('/api/admin/users', {
+      username,
+      password: createForm.value.password,
+      role: createForm.value.role,
+    })
+    if (res.data.ok) {
+      toast.success(`已创建用户 ${username}`)
+      createForm.value = { username: '', password: '', role: 'user' }
+      await loadUsers(true)
+    }
+    else {
+      toast.error(res.data.error || '创建失败')
+    }
+  }
+  catch (e: any) {
+    toast.error(getApiErrorMessage(e, '创建失败'))
+  }
+  finally {
+    creating.value = false
+  }
+}
+
+async function updateUser(user: AdminUser, patch: { status?: 'active' | 'disabled', role?: 'admin' | 'user' }) {
+  try {
+    const res = await api.patch(`/api/admin/users/${encodeURIComponent(user.id)}`, patch)
+    if (res.data.ok) {
+      toast.success('用户信息已更新')
+      await loadUsers(true)
+    }
+    else {
+      toast.error(res.data.error || '更新失败')
+    }
+  }
+  catch (e: any) {
+    toast.error(getApiErrorMessage(e, '更新失败'))
+  }
+}
+
+function startReset(user: AdminUser) {
+  resetTarget.value = user.id
+  resetPassword.value = ''
+}
+
+async function submitReset() {
+  if (!resetTarget.value || resetting.value) return
+  if (!resetPassword.value) {
+    toast.warning('请输入新密码')
+    return
+  }
+  resetting.value = true
+  try {
+    const res = await api.post(`/api/admin/users/${encodeURIComponent(resetTarget.value)}/reset-password`, { newPassword: resetPassword.value })
+    if (res.data.ok) {
+      toast.success('密码已重置，该用户需要重新登录')
+      resetTarget.value = ''
+      resetPassword.value = ''
+      await loadUsers(true)
+    }
+    else {
+      toast.error(res.data.error || '重置密码失败')
+    }
+  }
+  catch (e: any) {
+    toast.error(getApiErrorMessage(e, '重置密码失败'))
+  }
+  finally {
+    resetting.value = false
+  }
+}
+
+async function deleteUser(user: AdminUser) {
+  if (!window.confirm(`确定删除用户「${user.username}」吗？\n\n该用户名下的 ${user.accountCount} 个农场账号会转交给当前管理员，不会删除。`)) return
+  try {
+    const res = await api.delete(`/api/admin/users/${encodeURIComponent(user.id)}`)
+    if (res.data.ok) {
+      toast.success('用户已删除，名下账号已转交管理员')
+      await loadUsers(true)
+    }
+    else {
+      toast.error(res.data.error || '删除失败')
+    }
+  }
+  catch (e: any) {
+    toast.error(getApiErrorMessage(e, '删除失败'))
+  }
+}
+
+onMounted(() => {
+  loadUsers()
+})
+</script>
+
+<template>
+  <div class="users-page">
+    <header class="page-head">
+      <div>
+        <h1>用户管理</h1>
+        <p>创建和管理面板用户；普通用户只能看到并管理自己名下的农场账号。</p>
+      </div>
+      <button class="btn btn-ghost" type="button" :disabled="loading" @click="loadUsers()">
+        <span class="i-carbon-renew" /> 刷新
+      </button>
+    </header>
+
+    <div v-if="!userStore.isAdmin" class="no-permission">
+      <span class="i-carbon-locked" />
+      <h2>需要管理员权限</h2>
+      <p>当前账号不是管理员，无法访问用户管理。</p>
+    </div>
+
+    <template v-else>
+      <section class="stats-row">
+        <div class="stat-card">
+          <span class="stat-label">用户总数</span>
+          <strong>{{ users.length }}</strong>
+        </div>
+        <div class="stat-card">
+          <span class="stat-label">正常用户</span>
+          <strong>{{ activeUsers }}</strong>
+        </div>
+        <div class="stat-card">
+          <span class="stat-label">管理员</span>
+          <strong>{{ adminUsers }}</strong>
+        </div>
+        <div class="stat-card">
+          <span class="stat-label">托管账号</span>
+          <strong>{{ totalAccounts }}</strong>
+        </div>
+      </section>
+
+      <section class="panel-card settings-card">
+        <div>
+          <h2>开放注册</h2>
+          <p>关闭后，登录页的注册入口仍会显示，但新用户无法提交注册；管理员可在下方直接创建用户。</p>
+        </div>
+        <label class="switch-wrap">
+          <input type="checkbox" :checked="allowRegistration" :disabled="savingRegistration" @change="toggleRegistration">
+          <span>{{ allowRegistration ? '已开启' : '已关闭' }}</span>
+        </label>
+      </section>
+
+      <section class="panel-card">
+        <h2>新建用户</h2>
+        <form class="create-form" @submit.prevent="createUser">
+          <div class="create-field">
+            <span>用户名</span>
+            <BaseInput v-model="createForm.username" placeholder="3-32 位字母、数字或下划线" autocomplete="off" />
+          </div>
+          <div class="create-field">
+            <span>初始密码</span>
+            <BaseInput v-model="createForm.password" type="password" placeholder="字母+数字，至少 6 位" autocomplete="new-password" />
+          </div>
+          <div class="create-field create-field--role">
+            <span>角色</span>
+            <select v-model="createForm.role" class="select-input">
+              <option value="user">
+                普通用户
+              </option>
+              <option value="admin">
+                管理员
+              </option>
+            </select>
+          </div>
+          <button class="btn btn-primary" type="submit" :disabled="creating">
+            <span class="i-carbon-user-plus" /> {{ creating ? '创建中…' : '创建用户' }}
+          </button>
+        </form>
+      </section>
+
+      <section class="panel-card">
+        <div class="section-head">
+          <h2>用户列表</h2>
+          <span v-if="loading" class="muted">加载中…</span>
+        </div>
+
+        <div v-if="!loading && users.length === 0" class="empty">
+          暂无用户
+        </div>
+
+        <div class="user-list">
+          <article v-for="user in users" :key="user.id" class="user-row">
+            <div class="user-main">
+              <div class="user-title">
+                <strong>{{ user.username }}</strong>
+                <span class="badge" :class="user.role === 'admin' ? 'badge-admin' : 'badge-user'">
+                  {{ user.role === 'admin' ? '管理员' : '普通用户' }}
+                </span>
+                <span class="badge" :class="user.status === 'active' ? 'badge-active' : 'badge-disabled'">
+                  {{ user.status === 'active' ? '正常' : '已禁用' }}
+                </span>
+                <span v-if="user.mustChangePassword" class="badge badge-warn">需修改密码</span>
+                <span v-if="user.id === userStore.userInfo?.id" class="badge badge-self">当前账号</span>
+              </div>
+              <div class="user-meta">
+                <span>注册：{{ formatTime(user.createdAt) }}</span>
+                <span>最近登录：{{ formatTime(user.lastLoginAt) }}</span>
+                <span>名下账号：{{ user.accountCount }} 个</span>
+              </div>
+              <div v-if="user.accountCount > 0" class="account-chips">
+                <span v-for="account in user.accounts" :key="account.id" class="account-chip">
+                  #{{ account.id }} {{ account.name || '未备注' }} · {{ account.platform === 'wx' ? '微信' : 'QQ' }}
+                </span>
+              </div>
+              <div v-if="resetTarget === user.id" class="reset-row">
+                <BaseInput v-model="resetPassword" type="password" placeholder="输入新密码（字母+数字，至少 6 位）" autocomplete="new-password" />
+                <button class="btn btn-primary btn-sm" type="button" :disabled="resetting" @click="submitReset">
+                  {{ resetting ? '保存中…' : '确认重置' }}
+                </button>
+                <button class="btn btn-ghost btn-sm" type="button" @click="resetTarget = ''">
+                  取消
+                </button>
+              </div>
+            </div>
+
+            <div class="user-actions">
+              <button
+                v-if="user.role !== 'admin'"
+                class="btn btn-ghost btn-sm"
+                type="button"
+                @click="updateUser(user, { status: user.status === 'active' ? 'disabled' : 'active' })"
+              >
+                {{ user.status === 'active' ? '禁用' : '启用' }}
+              </button>
+              <button
+                v-if="user.id !== userStore.userInfo?.id"
+                class="btn btn-ghost btn-sm"
+                type="button"
+                @click="updateUser(user, { role: user.role === 'admin' ? 'user' : 'admin' })"
+              >
+                {{ user.role === 'admin' ? '降为普通用户' : '设为管理员' }}
+              </button>
+              <button class="btn btn-ghost btn-sm" type="button" @click="startReset(user)">
+                重置密码
+              </button>
+              <button
+                v-if="user.role !== 'admin'"
+                class="btn btn-danger btn-sm"
+                type="button"
+                @click="deleteUser(user)"
+              >
+                删除
+              </button>
+            </div>
+          </article>
+        </div>
+      </section>
+    </template>
+  </div>
+</template>
+
+<style scoped>
+.users-page {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+  padding: 20px;
+  color: var(--theme-text);
+}
+
+.page-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 16px;
+}
+
+.page-head h1 {
+  margin: 0 0 6px;
+  font-size: 22px;
+}
+
+.page-head p {
+  margin: 0;
+  color: var(--muted-text);
+  font-size: 13px;
+  line-height: 1.6;
+}
+
+.stats-row {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(140px, 1fr));
+  gap: 12px;
+}
+
+.stat-card,
+.panel-card,
+.no-permission {
+  border: 1px solid var(--surface-border);
+  border-radius: var(--ui-radius-card, 14px);
+  background: var(--surface-1);
+  box-shadow: var(--glass-edge);
+}
+
+.stat-card {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 16px;
+}
+
+.stat-label {
+  color: var(--muted-text);
+  font-size: 12px;
+}
+
+.stat-card strong {
+  font-size: 24px;
+  line-height: 1;
+}
+
+.panel-card {
+  padding: 18px;
+}
+
+.panel-card h2 {
+  margin: 0 0 4px;
+  font-size: 16px;
+}
+
+.panel-card p {
+  margin: 0;
+  color: var(--muted-text);
+  font-size: 13px;
+  line-height: 1.6;
+}
+
+.settings-card {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 18px;
+}
+
+.switch-wrap {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  white-space: nowrap;
+  font-size: 13px;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.switch-wrap input {
+  width: 18px;
+  height: 18px;
+  cursor: pointer;
+}
+
+.create-form {
+  display: grid;
+  grid-template-columns: minmax(160px, 1.2fr) minmax(180px, 1.4fr) 150px auto;
+  gap: 12px;
+  align-items: end;
+  margin-top: 14px;
+}
+
+.create-field {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  font-size: 12px;
+  color: var(--muted-text);
+}
+
+.select-input {
+  height: 36px;
+  padding: 0 10px;
+  border: 1px solid var(--surface-border);
+  border-radius: 10px;
+  background: var(--surface-2);
+  color: var(--theme-text);
+}
+
+.section-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin-bottom: 12px;
+}
+
+.muted {
+  color: var(--muted-text);
+  font-size: 12px;
+}
+
+.user-list {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.user-row {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 16px;
+  padding: 14px;
+  border: 1px solid var(--surface-border);
+  border-radius: 12px;
+  background: var(--surface-2);
+}
+
+.user-main {
+  min-width: 0;
+  flex: 1;
+}
+
+.user-title {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  margin-bottom: 6px;
+}
+
+.user-title strong {
+  font-size: 15px;
+}
+
+.badge {
+  display: inline-flex;
+  align-items: center;
+  padding: 2px 8px;
+  border-radius: 999px;
+  font-size: 11px;
+  line-height: 1.6;
+  background: var(--surface-3);
+  color: var(--muted-text);
+}
+
+.badge-admin {
+  background: rgba(59, 130, 246, 0.14);
+  color: #2563eb;
+}
+
+.badge-active {
+  background: rgba(22, 163, 74, 0.14);
+  color: #15803d;
+}
+
+.badge-disabled {
+  background: rgba(220, 38, 38, 0.12);
+  color: #b91c1c;
+}
+
+.badge-warn {
+  background: rgba(245, 158, 11, 0.16);
+  color: #b45309;
+}
+
+.badge-self {
+  background: rgba(139, 92, 246, 0.14);
+  color: #6d28d9;
+}
+
+.user-meta {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 16px;
+  color: var(--muted-text);
+  font-size: 12px;
+}
+
+.account-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-top: 9px;
+}
+
+.account-chip {
+  padding: 3px 8px;
+  border-radius: 8px;
+  background: var(--surface-1);
+  border: 1px solid var(--surface-border);
+  font-size: 12px;
+  color: var(--muted-text);
+}
+
+.user-actions {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: 6px;
+  flex-shrink: 0;
+}
+
+.reset-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-top: 12px;
+}
+
+.btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  height: 36px;
+  padding: 0 14px;
+  border: 1px solid var(--surface-border);
+  border-radius: 10px;
+  background: var(--surface-1);
+  color: var(--theme-text);
+  font-size: 13px;
+  cursor: pointer;
+}
+
+.btn:disabled {
+  opacity: 0.6;
+  cursor: not-allowed;
+}
+
+.btn-sm {
+  height: 30px;
+  padding: 0 10px;
+  font-size: 12px;
+}
+
+.btn-primary {
+  border-color: transparent;
+  background: var(--ui-primary, #3b82f6);
+  color: #fff;
+  font-weight: 600;
+}
+
+.btn-danger {
+  border-color: rgba(220, 38, 38, 0.35);
+  color: #b91c1c;
+}
+
+.btn-ghost {
+  background: var(--surface-1);
+}
+
+.empty,
+.no-permission {
+  padding: 28px;
+  text-align: center;
+  color: var(--muted-text);
+  font-size: 13px;
+}
+
+.no-permission {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 8px;
+}
+
+.no-permission h2 {
+  margin: 0;
+  font-size: 17px;
+  color: var(--theme-text);
+}
+
+.no-permission p {
+  margin: 0;
+}
+
+@media (max-width: 820px) {
+  .create-form {
+    grid-template-columns: 1fr;
+  }
+
+  .settings-card,
+  .user-row {
+    flex-direction: column;
+  }
+
+  .user-actions {
+    justify-content: flex-start;
+  }
+}
+</style>
