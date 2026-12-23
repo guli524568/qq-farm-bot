@@ -17,31 +17,25 @@ jobs:
       - name: Merge upstream main
         run: |
           set -Eeuo pipefail
-          trap 'echo "::error::FAILED exit=$? command=$BASH_COMMAND"' ERR
           git config user.name guli524568
           git config user.email 113813322+guli524568@users.noreply.github.com
-          git fetch origin merge/upstream-20261223
-          git show FETCH_HEAD:.github/merge_payload.b64 > /tmp/payload.b64
-          python3 -c "import base64,lzma,io,tarfile; tf=tarfile.open(fileobj=io.BytesIO(lzma.decompress(base64.b64decode(open('/tmp/payload.b64','rb').read())))); tf.extractall('/tmp'); tf.close()"
-          echo "payload extracted"
           git remote add upstream https://github.com/602832789/qq-farm-bot.git
           git fetch upstream main
           git merge --no-edit upstream/main || true
           conflicts=$(git diff --name-only --diff-filter=U || true)
           echo "conflicts=[$conflicts]"
-          if [ -n "$conflicts" ] && [ "$conflicts" != "web/src/views/Login.vue" ]; then
+          if [ -n "$conflicts" ] && [ "$conflicts" != "core/Dockerfile" ]; then
             echo "Unexpected conflicts:"
             echo "$conflicts"
             exit 1
           fi
-          git checkout upstream/main -- web/src/views/Login.vue
-          git apply --check /tmp/login.patch
-          git apply /tmp/login.patch
-          echo "login patch applied"
-          python3 /tmp/fix-users.py
-          git add web/src/views/Login.vue web/src/views/Users.vue
-          git diff --name-only --diff-filter=U
-          git commit -m "Merge upstream/main into feature/multi-user-admin"
-          echo "commit created"
+          if [ -n "$conflicts" ]; then
+            git checkout upstream/main -- core/Dockerfile
+            git add core/Dockerfile
+          fi
+          if ! git diff --cached --quiet; then
+            git commit -m "Merge upstream/main (v3.72.6) into feature/multi-user-admin"
+          fi
+          git log -1 --pretty=format:'%H%n%P%n%s'
           git push origin HEAD:feature/multi-user-admin
           echo "push complete"
