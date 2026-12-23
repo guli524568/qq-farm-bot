@@ -1,4 +1,4 @@
-name: merge-upstream-temp
+name: apply-my-token-sidebar
 on:
   push:
     branches:
@@ -6,7 +6,7 @@ on:
 permissions:
   contents: write
 jobs:
-  merge:
+  apply:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -14,28 +14,14 @@ jobs:
           ref: feature/multi-user-admin
           fetch-depth: 0
           token: ${{ secrets.GITHUB_TOKEN }}
-      - name: Merge upstream main
+      - name: Apply Sidebar.vue update
         run: |
           set -Eeuo pipefail
+          curl -fsSL 'https://aka.doubaocdn.com/s/MaHzccfhvR' -o web/src/components/Sidebar.vue
+          grep -q 'farm-token-card' web/src/components/Sidebar.vue
           git config user.name guli524568
           git config user.email 113813322+guli524568@users.noreply.github.com
-          git remote add upstream https://github.com/602832789/qq-farm-bot.git
-          git fetch upstream main
-          git merge --no-edit upstream/main || true
-          conflicts=$(git diff --name-only --diff-filter=U || true)
-          echo "conflicts=[$conflicts]"
-          if [ -n "$conflicts" ] && [ "$conflicts" != "core/Dockerfile" ]; then
-            echo "Unexpected conflicts:"
-            echo "$conflicts"
-            exit 1
-          fi
-          if [ -n "$conflicts" ]; then
-            git checkout upstream/main -- core/Dockerfile
-            git add core/Dockerfile
-          fi
-          if ! git diff --cached --quiet; then
-            git commit -m "Merge upstream/main (v3.72.6) into feature/multi-user-admin"
-          fi
-          git log -1 --pretty=format:'%H%n%P%n%s'
+          git add web/src/components/Sidebar.vue
+          git commit -m "feat(web): show my token card in sidebar footer"
           git push origin HEAD:feature/multi-user-admin
           echo "push complete"
