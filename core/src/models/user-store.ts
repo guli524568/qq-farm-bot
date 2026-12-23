@@ -9,6 +9,9 @@ const USERS_FILE: string = getDataFile('users.json');
 const ADMIN_FILE: string = getDataFile('admin.json');
 const USERNAME_RE = /^[A-Za-z0-9_]{3,32}$/;
 const DEFAULT_ADMIN_ID = 'admin';
+const CARD_ALPHABET = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
+const DEFAULT_ACCOUNT_QUOTA = 1;
+const MAX_ACCOUNT_QUOTA = 999;
 
 export interface UserRecord {
     id: string;
@@ -16,10 +19,24 @@ export interface UserRecord {
     password: string;
     role: 'admin' | 'user';
     status: 'active' | 'disabled';
+    accountQuota: number;
     createdAt: number;
     updatedAt: number;
     lastLoginAt?: number;
     mustChangePassword?: boolean;
+}
+
+export interface CardKeyRecord {
+    id: string;
+    code: string;
+    quota: number;
+    note?: string;
+    expiresAt: number | null;
+    createdAt: number;
+    createdBy?: string;
+    usedBy?: string;
+    usedByUsername?: string;
+    usedAt?: number;
 }
 
 interface UsersData {
@@ -28,9 +45,16 @@ interface UsersData {
         allowRegistration: boolean;
     };
     users: UserRecord[];
+    cardKeys: CardKeyRecord[];
 }
 
 let dataCache: UsersData | null = null;
+
+function normalizeAccountQuota(value: any, fallback = DEFAULT_ACCOUNT_QUOTA): number {
+    const quota = Number(value);
+    if (!Number.isFinite(quota) || quota < 1) return fallback;
+    return Math.min(MAX_ACCOUNT_QUOTA, Math.floor(quota));
+}
 
 function normalizeUser(raw: any): UserRecord | null {
     if (!raw || typeof raw !== 'object') return null;
@@ -38,16 +62,45 @@ function normalizeUser(raw: any): UserRecord | null {
     const username = String(raw.username || '').trim();
     const password = String(raw.password || '');
     if (!id || !username || !password) return null;
+    const role = raw.role === 'admin' ? 'admin' : 'user';
     return {
         id,
         username,
         password,
-        role: raw.role === 'admin' ? 'admin' : 'user',
+        role,
         status: raw.status === 'disabled' ? 'disabled' : 'active',
+        accountQuota: normalizeAccountQuota(raw.accountQuota, role === 'admin' ? MAX_ACCOUNT_QUOTA : DEFAULT_ACCOUNT_QUOTA),
         createdAt: Number(raw.createdAt) || Date.now(),
         updatedAt: Number(raw.updatedAt) || Number(raw.createdAt) || Date.now(),
         ...(Number(raw.lastLoginAt) > 0 ? { lastLoginAt: Number(raw.lastLoginAt) } : {}),
         ...(raw.mustChangePassword === true ? { mustChangePassword: true } : {}),
+    };
+}
+
+function normalizeCardKey(raw: any): CardKeyRecord | null {
+    if (!raw || typeof raw !== 'object') return null;
+    const id = String(raw.id || '').trim();
+    const code = String(raw.code || '').trim().toUpperCase();
+    if (!id || !code) return null;
+    const expiresAtRaw = Number(raw.expiresAt);
+    const expiresAt = Number.isFinite(expiresAtRaw) && expiresAtRaw > 0 ? expiresAtRaw : null;
+    const note = String(raw.note || '').trim();
+    const createdBy = String(raw.createdBy || '').trim();
+    const usedBy = String(raw.usedBy || '').trim();
+    const usedByUsername = String(raw.usedByUsername || '').trim();
+    const usedAtRaw = Number(raw.usedAt);
+    const createdAt = Number(raw.createdAt) || Date.now();
+    return {
+        id,
+        code,
+        quota: normalizeAccountQuota(raw.quota),
+        ...(note ? { note } : {}),
+        expiresAt,
+        createdAt,
+        ...(createdBy ? { createdBy } : {}),
+        ...(usedBy ? { usedBy } : {}),
+        ...(usedByUsername ? { usedByUsername } : {}),
+        ...(Number.isFinite(usedAtRaw) && usedAtRaw > 0 ? { usedAt: usedAtRaw } : {}),
     };
 }
 
@@ -76,6 +129,7 @@ function readLegacyAdmin(): UserRecord {
         password,
         role: 'admin',
         status: 'active',
+        accountQuota: MAX_ACCOUNT_QUOTA,
         createdAt,
         updatedAt: createdAt,
         ...(mustChangePassword ? { mustChangePassword: true } : {}),
@@ -93,6 +147,9 @@ function loadData(): UsersData {
             const users = Array.isArray(raw?.users)
                 ? raw.users.map(normalizeUser).filter(Boolean) as UserRecord[]
                 : [];
+            const cardKeys = Array.isArray(raw?.cardKeys)
+                ? raw.cardKeys.map(normalizeCardKey).filter(Boolean) as CardKeyRecord[]
+                : [];
             if (users.length > 0) {
                 loaded = {
                     version: 1,
@@ -100,6 +157,7 @@ function loadData(): UsersData {
                         allowRegistration: raw?.settings?.allowRegistration !== false,
                     },
                     users,
+                    cardKeys,
                 };
             } else {
                 corruptReason = 'users.json 里没有有效用户';
@@ -121,6 +179,7 @@ function loadData(): UsersData {
             version: 1,
             settings: { allowRegistration: true },
             users: [readLegacyAdmin()],
+            cardKeys: [],
         };
         persistData(loaded);
     }
@@ -144,6 +203,7 @@ function publicUser(user: UserRecord): any {
         username: user.username,
         role: user.role,
         status: user.status,
+        accountQuota: user.accountQuota,
         createdAt: user.createdAt,
         updatedAt: user.updatedAt,
         ...(user.lastLoginAt ? { lastLoginAt: user.lastLoginAt } : {}),
@@ -179,6 +239,13 @@ function getUserInfo(userId: string): any {
     return user ? publicUser(user) : null;
 }
 
+function getUserQuota(userId: string): number {
+    const user = getUserRecordById(userId);
+    if (!user) return DEFAULT_ACCOUNT_QUOTA;
+    if (user.role === 'admin') return MAX_ACCOUNT_QUOTA;
+    return normalizeAccountQuota(user.accountQuota);
+}
+
 function getRegistrationSettings(): { allowRegistration: boolean } {
     return { allowRegistration: loadData().settings.allowRegistration !== false };
 }
@@ -196,7 +263,96 @@ function validateUsername(username: string): string {
     return '';
 }
 
-function registerUser(username: string, password: string): { ok: boolean; error?: string; data?: any } {
+function getCardKeyStatus(card: CardKeyRecord, now: number = Date.now()): 'unused' | 'used' | 'expired' {
+    if (card.usedBy || card.usedAt) return 'used';
+    if (card.expiresAt && card.expiresAt <= now) return 'expired';
+    return 'unused';
+}
+
+function publicCardKey(card: CardKeyRecord, data: UsersData): any {
+    const usedUser = card.usedBy
+        ? data.users.find((user: UserRecord) => user.id === card.usedBy)
+        : null;
+    return {
+        id: card.id,
+        code: card.code,
+        quota: card.quota,
+        ...(card.note ? { note: card.note } : {}),
+        expiresAt: card.expiresAt,
+        createdAt: card.createdAt,
+        ...(card.createdBy ? { createdBy: card.createdBy } : {}),
+        ...(card.usedBy ? { usedBy: card.usedBy } : {}),
+        usedByUsername: card.usedByUsername || (usedUser ? usedUser.username : ''),
+        ...(card.usedAt ? { usedAt: card.usedAt } : {}),
+        status: getCardKeyStatus(card),
+    };
+}
+
+function listCardKeys(): any[] {
+    const data = loadData();
+    return data.cardKeys
+        .slice()
+        .sort((a: CardKeyRecord, b: CardKeyRecord) => b.createdAt - a.createdAt)
+        .map((card: CardKeyRecord) => publicCardKey(card, data));
+}
+
+function generateCardCode(data: UsersData): string {
+    const block = () => {
+        const bytes = crypto.randomBytes(4);
+        let out = '';
+        for (let i = 0; i < 4; i++) out += CARD_ALPHABET[bytes[i] % CARD_ALPHABET.length];
+        return out;
+    };
+    for (let attempt = 0; attempt < 50; attempt++) {
+        const code = `QF-${block()}-${block()}-${block()}`;
+        if (!data.cardKeys.some((card: CardKeyRecord) => card.code === code)) return code;
+    }
+    return `QF-${crypto.randomBytes(6).toString('hex').toUpperCase()}`;
+}
+
+function createCardKeyByAdmin(input: any, createdBy: string = DEFAULT_ADMIN_ID): { ok: boolean; error?: string; data?: any } {
+    const data = loadData();
+    const quotaInput = input?.quota;
+    const quota = quotaInput === undefined || quotaInput === null || quotaInput === ''
+        ? DEFAULT_ACCOUNT_QUOTA
+        : Number(quotaInput);
+    if (!Number.isInteger(quota) || quota < 1 || quota > MAX_ACCOUNT_QUOTA) {
+        return { ok: false, error: `配额需为 1-${MAX_ACCOUNT_QUOTA} 的整数` };
+    }
+    const expiresInput = input?.expiresAt;
+    let expiresAt: number | null = null;
+    if (expiresInput !== undefined && expiresInput !== null && expiresInput !== '') {
+        const ts = Number(expiresInput);
+        if (!Number.isFinite(ts) || ts <= 0) return { ok: false, error: '有效期时间无效' };
+        if (ts <= Date.now()) return { ok: false, error: '有效期必须晚于当前时间' };
+        expiresAt = Math.floor(ts);
+    }
+    const note = String(input?.note || '').trim().slice(0, 80);
+    const now = Date.now();
+    const card: CardKeyRecord = {
+        id: `ck_${crypto.randomBytes(6).toString('hex')}`,
+        code: generateCardCode(data),
+        quota,
+        ...(note ? { note } : {}),
+        expiresAt,
+        createdAt: now,
+        createdBy: String(createdBy || DEFAULT_ADMIN_ID),
+    };
+    data.cardKeys.push(card);
+    persistData(data);
+    return { ok: true, data: publicCardKey(card, data) };
+}
+
+function deleteCardKeyByAdmin(id: string): { ok: boolean; error?: string; data?: any } {
+    const data = loadData();
+    const idx = data.cardKeys.findIndex((card: CardKeyRecord) => card.id === String(id || ''));
+    if (idx < 0) return { ok: false, error: '卡密不存在' };
+    const [removed] = data.cardKeys.splice(idx, 1);
+    persistData(data);
+    return { ok: true, data: publicCardKey(removed, data) };
+}
+
+function registerUser(username: string, password: string, cardKey: string): { ok: boolean; error?: string; data?: any; card?: any } {
     const data = loadData();
     if (data.settings.allowRegistration === false) {
         return { ok: false, error: '当前已关闭新用户注册，请联系管理员' };
@@ -208,22 +364,34 @@ function registerUser(username: string, password: string): { ok: boolean; error?
     const pwd = String(password || '');
     const validation = security.validatePasswordStrength(pwd);
     if (!validation.valid) return { ok: false, error: validation.errors.join('；') };
+
+    const key = String(cardKey || '').trim().toUpperCase();
+    if (!key) return { ok: false, error: '请输入卡密' };
+    const card = data.cardKeys.find((item: CardKeyRecord) => item.code === key);
+    if (!card) return { ok: false, error: '卡密无效，请检查后重试' };
+    if (card.usedBy || card.usedAt) return { ok: false, error: '该卡密已被使用' };
     const now = Date.now();
+    if (card.expiresAt && card.expiresAt <= now) return { ok: false, error: '该卡密已过期' };
+
     const user: UserRecord = {
         id: `u_${crypto.randomBytes(6).toString('hex')}`,
         username: name,
         password: security.hashPassword(pwd),
         role: 'user',
         status: 'active',
+        accountQuota: normalizeAccountQuota(card.quota),
         createdAt: now,
         updatedAt: now,
     };
+    card.usedBy = user.id;
+    card.usedByUsername = user.username;
+    card.usedAt = now;
     data.users.push(user);
     persistData(data);
-    return { ok: true, data: publicUser(user) };
+    return { ok: true, data: publicUser(user), card: publicCardKey(card, data) };
 }
 
-function createUserByAdmin(username: string, password: string, role: 'admin' | 'user' = 'user'): { ok: boolean; error?: string; data?: any } {
+function createUserByAdmin(username: string, password: string, quotaInput: any = DEFAULT_ACCOUNT_QUOTA): { ok: boolean; error?: string; data?: any } {
     const data = loadData();
     const name = String(username || '').trim();
     const usernameError = validateUsername(name);
@@ -232,13 +400,20 @@ function createUserByAdmin(username: string, password: string, role: 'admin' | '
     const pwd = String(password || '');
     const validation = security.validatePasswordStrength(pwd);
     if (!validation.valid) return { ok: false, error: validation.errors.join('；') };
+    const quota = quotaInput === undefined || quotaInput === null || quotaInput === ''
+        ? DEFAULT_ACCOUNT_QUOTA
+        : Number(quotaInput);
+    if (!Number.isInteger(quota) || quota < 1 || quota > MAX_ACCOUNT_QUOTA) {
+        return { ok: false, error: `配额需为 1-${MAX_ACCOUNT_QUOTA} 的整数` };
+    }
     const now = Date.now();
     const user: UserRecord = {
         id: `u_${crypto.randomBytes(6).toString('hex')}`,
         username: name,
         password: security.hashPassword(pwd),
-        role: role === 'admin' ? 'admin' : 'user',
+        role: 'user',
         status: 'active',
+        accountQuota: quota,
         createdAt: now,
         updatedAt: now,
     };
@@ -334,14 +509,7 @@ function updateUserByAdmin(userId: string, patch: any): { ok: boolean; error?: s
         if (user.role === 'admin' && patch.status === 'disabled') return { ok: false, error: '不能禁用管理员账号' };
         user.status = patch.status;
     }
-    if (patch.role !== undefined) {
-        if (patch.role !== 'admin' && patch.role !== 'user') return { ok: false, error: '角色无效' };
-        if (user.role === 'admin' && patch.role !== 'admin') {
-            const adminCount = data.users.filter((item: UserRecord) => item.role === 'admin' && item.status === 'active').length;
-            if (adminCount <= 1) return { ok: false, error: '至少保留一个管理员账号' };
-        }
-        user.role = patch.role;
-    }
+    // 角色不再允许通过管理端修改：注册和创建的用户一律为普通用户。
     user.updatedAt = Date.now();
     persistData(data);
     return { ok: true, data: publicUser(user) };
@@ -379,11 +547,15 @@ module.exports = {
     getUserRecordById,
     getUserByUsername,
     getUserInfo,
+    getUserQuota,
     getRegistrationSettings,
     setRegistrationSettings,
     validateLogin,
     registerUser,
     createUserByAdmin,
+    listCardKeys,
+    createCardKeyByAdmin,
+    deleteCardKeyByAdmin,
     changePassword,
     resetPasswordByAdmin,
     updateUserByAdmin,
