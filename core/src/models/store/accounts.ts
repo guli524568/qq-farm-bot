@@ -3,6 +3,7 @@ export {};
 
 const { ensureDataDir } = require('../../config/runtime-paths');
 const { readJsonFileStrict, writeJsonFileAtomic, storageError } = require('../../services/json-db');
+const { getCurrentAuth, isAdminAuth, createForbiddenError } = require('../../services/auth-context');
 
 const { ACCOUNTS_FILE } = require('./shared-state');
 let accountsCache: AccountsData | null = null;
@@ -19,7 +20,7 @@ function loadAccounts(): AccountsData {
         if (!raw || !Array.isArray(raw.accounts)) throw new Error('Invalid accounts data');
         const data = normalizeAccountsData(raw);
         // 早期数据可能缺 createdAt（账号排序与「使用天数」都依赖它），
-        // 读到时顺手补齐并落盘一次，避免每次启动都重新归一化。
+        // 读到时顺手补齐并落盘一次，避免每次启动都反复归一化。
         if (raw.accounts.some((account: any) => !Number(account?.createdAt))) saveAccounts(data);
         accountsCache = data;
         return cloneAccounts(data);
@@ -69,6 +70,8 @@ function normalizeAccount(raw: any): Account {
     };
     const nick = String(source.nick || '').trim();
     if (nick) account.nick = nick;
+    const ownerId = String(source.ownerId || '').trim();
+    if (ownerId) account.ownerId = ownerId;
     // 微信授权凭据：缺失时保持空串，续期时按“缺少凭据，请重新扫码”处理。
     const wxid = String(source.wxid || source.openid || '').trim();
     if (wxid) account.wxid = wxid;
@@ -109,18 +112,29 @@ function addOrUpdateAccount(acc: Partial<Account> & { avatarUrl?: string; openid
     const source: any = acc || {};
     const cleanAccount: any = {};
     for (const key of [
-        'id', 'name', 'code', 'platform', 'uin', 'qq', 'avatar', 'avatarUrl', 'nick',
+        'id', 'ownerId', 'name', 'code', 'platform', 'uin', 'qq', 'avatar', 'avatarUrl', 'nick',
         'wxid', 'openid', 'refreshtoken', 'accesstoken', 'loginBuffer', 'wxLoginProvider', 'wxLoginGuid',
         'expires_in', 'expires_at', 'wxCredentialRefreshedAt', 'wxCredentialLastAttemptAt', 'wxCredentialRefreshError',
         'wxCredentialNeedsRescan', 'sessionGeneration', 'gid',
     ]) {
         if (source[key] !== undefined) cleanAccount[key] = source[key];
     }
+    const auth = getCurrentAuth();
+    if (!isAdminAuth(auth)) {
+        if (cleanAccount.id) delete cleanAccount.ownerId;
+        else cleanAccount.ownerId = String(auth.userId || '');
+    } else if (!cleanAccount.id && !String(cleanAccount.ownerId || '').trim()) {
+        cleanAccount.ownerId = String(auth?.userId || 'admin');
+    }
     acc = cleanAccount;
     if (acc.id) {
         const idx = data.accounts.findIndex(a => a.id === acc.id);
         if (idx >= 0) {
             const previous: any = data.accounts[idx];
+            const existingAuth = getCurrentAuth();
+            if (existingAuth && !isAdminAuth(existingAuth) && String(previous.ownerId || '') !== String(existingAuth.userId || '')) {
+                throw createForbiddenError('账号不存在或无权访问');
+            }
             require('./harvest-links').clearHarvestLinkIfIdentityChanged(previous, { ...previous, ...acc });
             const next: any = {
                 ...previous,
@@ -129,15 +143,9 @@ function addOrUpdateAccount(acc: Partial<Account> & { avatarUrl?: string; openid
                 updatedAt: Date.now(),
             };
             // 重新扫码 / 手动填 Code / 续期成功都会换 Code 或换长效凭据。
-            // 此时必须清掉上一次的失败标记，否则账号管理页会一直显示琥珀色
+            // 此时要清掉上一次的失败标记，否则账号管理页会一直显示琥珀色
             // 「待续期」，即使凭证已经刷新（用户反馈的“重扫后不是绿色”）。
             // 只有调用方显式传入新的错误信息时才保留它。
-            //
-            // 「换了 Code」与「换了对令牌」必须分开看：只换 Code（loginBuffer 直接
-            // 换码、手动填 Code）并不会延长 access token 的寿命。如果这时也刷新
-            // wxCredentialRefreshedAt，code-watch 与 web 端都会按「最近成功 + 2 小时」
-            // 重算到期时间，真正的续期窗口被整体推后最多 2 小时——token 过期后
-            // 才被发现，表现就是「刚换过码，过一阵还是掉线」。
             const errorClearingKeys = ['code', 'refreshtoken', 'accesstoken', 'loginBuffer', 'wxid', 'openid', 'expires_at'];
             const tokenRotatedKeys = ['refreshtoken', 'accesstoken', 'loginBuffer', 'expires_at'];
             const changed = (key: string) => (acc as any)[key] !== undefined
@@ -164,9 +172,11 @@ function addOrUpdateAccount(acc: Partial<Account> & { avatarUrl?: string; openid
         }
     } else {
         const id = data.nextId++;
+        if (cleanAccount.id === undefined) cleanAccount.id = String(id);
         touchedAccountId = String(id);
         data.accounts.push({
             id: touchedAccountId,
+            ...(acc.ownerId ? { ownerId: String(acc.ownerId) } : {}),
             name: acc.name || `账号${id}`,
             code: acc.code || '',
             platform: acc.platform || 'qq',
@@ -212,6 +222,22 @@ function deleteAccount(id: unknown): AccountsData {
     return data;
 }
 
+function transferAccountsOwnership(fromUserId: unknown, toUserId: unknown = 'admin'): number {
+    const from = String(fromUserId || '').trim();
+    const to = String(toUserId || '').trim() || 'admin';
+    if (!from || from === to) return 0;
+    const data = getAccounts();
+    let changed = 0;
+    for (const account of data.accounts as any[]) {
+        if (String(account.ownerId || '') === from) {
+            account.ownerId = to;
+            changed++;
+        }
+    }
+    if (changed > 0) saveAccounts(data);
+    return changed;
+}
+
 module.exports = {
     loadAccounts,
     saveAccounts,
@@ -219,4 +245,5 @@ module.exports = {
     normalizeAccountsData,
     addOrUpdateAccount,
     deleteAccount,
+    transferAccountsOwnership,
 };
