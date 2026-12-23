@@ -4,6 +4,7 @@ export {};
 
 const crypto = require('node:crypto');
 const store = require('../../models/store');
+const userStore = require('../../models/user-store');
 const { normalizeAccountRef, resolveAccountId } = require('../../services/account-resolver');
 const authContext = require('../../services/auth-context');
 const { runWithAuth, getCurrentAuth, isAdminAuth, filterAccountsForAuth, createForbiddenError } = authContext;
@@ -81,6 +82,35 @@ function revokeUserSessions(ctx: AdminContext, userId: string, keepToken = ''): 
     return revoked;
 }
 
+function disconnectTokenSockets(ctx: AdminContext, token: string): void {
+    if (!ctx.io || !token) return;
+    for (const socket of ctx.io.sockets.sockets.values()) {
+        if (String((socket.data as any).adminToken || '') === token) {
+            socket.disconnect(true);
+        }
+    }
+}
+
+function invalidateSessionToken(ctx: AdminContext, token: string): void {
+    if (!token) return;
+    ctx.tokens.delete(token);
+    if (ctx.sessions && typeof ctx.sessions.delete === 'function') ctx.sessions.delete(token);
+    disconnectTokenSockets(ctx, token);
+}
+
+function getSessionRejection(session: any): { status: number; error: string; reason?: string } | null {
+    if (!session) return { status: 401, error: 'Unauthorized', reason: 'missing_session' };
+    const user = userStore.getUserRecordById(String(session.userId || ''));
+    if (!user) return { status: 401, error: '登录状态已失效，请重新登录', reason: 'user_missing' };
+    if (user.status === 'disabled') {
+        return { status: 403, error: '账号已被禁用，请联系管理员', reason: 'disabled' };
+    }
+    if (user.role !== 'admin' && user.expiresAt && user.expiresAt <= Date.now()) {
+        return { status: 403, error: '账号已过期，请续费后重新登录', reason: 'expired' };
+    }
+    return null;
+}
+
 function createAuthRequired(ctx: AdminContext) {
     return (req: AuthenticatedRequest, res: Response, next: NextFunction): void => {
         const token = String(req.headers['x-admin-token'] || '');
@@ -88,6 +118,17 @@ function createAuthRequired(ctx: AdminContext) {
         if (!token || !session) {
             res.status(401).json({ ok: false, error: 'Unauthorized' });
             return;
+        }
+        const rejection = getSessionRejection(session);
+        if (rejection) {
+            invalidateSessionToken(ctx, token);
+            res.status(rejection.status).json({ ok: false, error: rejection.error, errorType: rejection.reason });
+            return;
+        }
+        const liveUser = userStore.getUserRecordById(String(session.userId || ''));
+        if (liveUser) {
+            session.username = liveUser.username;
+            session.role = liveUser.role;
         }
         req.adminToken = token;
         req.authUser = session;
@@ -211,6 +252,8 @@ module.exports = {
     findSession,
     createSession,
     revokeUserSessions,
+    invalidateSessionToken,
+    getSessionRejection,
     createAuthRequired,
     requireAdmin,
     getAccountList,
