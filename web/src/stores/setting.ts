@@ -456,7 +456,12 @@ export function normalizeOfflineConfig(config?: Partial<OfflineConfig>): Offline
     token,
     secret,
     channels,
-    notificationTypes: config?.notificationTypes ? { ...config.notificationTypes } : undefined,
+    notificationTypes: {
+      offline: config?.notificationTypes?.offline !== false,
+      mysteryArrival: config?.notificationTypes?.mysteryArrival !== false,
+      mysteryPurchase: config?.notificationTypes?.mysteryPurchase !== false,
+      rareShopPurchase: config?.notificationTypes?.rareShopPurchase !== false,
+    },
     title: typeof config?.title === 'string' ? config.title : '账号下线提醒',
     msg: typeof config?.msg === 'string' ? config.msg : '账号下线',
     offlineDeleteSec: Number.isFinite(parsedDeleteSec) && parsedDeleteSec >= 0 ? parsedDeleteSec : 0,
@@ -673,7 +678,7 @@ export const useSettingStore = defineStore('setting', () => {
   async function fetchSettings(accountId: string) {
     if (!accountId)
       return false
-    // 账号切换由 request-guard 统一判新旧：同一账号连续两次请求也按序号取最后一次。
+    // 账号切号由 request-guard 统一判新旧：同一账号连续两次请求也按序号取最后一次。
     const ticket = fetchGuard.next(accountId)
     latestRequestedAccountId = accountId
     loadedAccountId.value = ''
