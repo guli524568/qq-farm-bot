@@ -10,12 +10,26 @@ interface AdminUser {
   username: string
   role: 'admin' | 'user'
   status: 'active' | 'disabled'
+  accountQuota: number
   createdAt: number
   updatedAt: number
   lastLoginAt?: number
   mustChangePassword?: boolean
   accountCount: number
   accounts: Array<{ id: string, name: string, platform: string }>
+}
+
+interface CardKey {
+  id: string
+  code: string
+  quota: number
+  note?: string
+  expiresAt: number | null
+  createdAt: number
+  usedBy?: string
+  usedByUsername?: string
+  usedAt?: number
+  status: 'unused' | 'used' | 'expired'
 }
 
 const toast = useToastStore()
@@ -25,15 +39,20 @@ const users = ref<AdminUser[]>([])
 const allowRegistration = ref(true)
 const savingRegistration = ref(false)
 
-const createForm = ref({ username: '', password: '', role: 'user' as 'user' | 'admin' })
+const createForm = ref({ username: '', password: '' })
 const creating = ref(false)
+
+const cardKeys = ref<CardKey[]>([])
+const cardKeysLoading = ref(false)
+const creatingCard = ref(false)
+const cardForm = ref({ quota: 1, expiresAt: '', note: '' })
 
 const resetTarget = ref('')
 const resetPassword = ref('')
 const resetting = ref(false)
 
 const activeUsers = computed(() => users.value.filter(user => user.status === 'active').length)
-const adminUsers = computed(() => users.value.filter(user => user.role === 'admin').length)
+const availableCardCount = computed(() => cardKeys.value.filter(card => card.status === 'unused').length)
 const totalAccounts = computed(() => users.value.reduce((sum, user) => sum + (user.accountCount || 0), 0))
 
 function formatTime(value?: number) {
@@ -63,6 +82,116 @@ async function loadUsers(silent = false) {
   finally {
     loading.value = false
   }
+}
+
+async function loadCardKeys(silent = false) {
+  if (!userStore.isAdmin) return
+  if (!silent) cardKeysLoading.value = true
+  try {
+    const res = await api.get('/api/admin/card-keys')
+    if (res.data.ok) {
+      cardKeys.value = res.data.data.cards || []
+    }
+    else {
+      toast.error(res.data.error || '加载卡密列表失败')
+    }
+  }
+  catch (e: any) {
+    toast.error(getApiErrorMessage(e, '加载卡密列表失败'))
+  }
+  finally {
+    cardKeysLoading.value = false
+  }
+}
+
+async function createCardKey() {
+  if (creatingCard.value) return
+  const quota = Number(cardForm.value.quota)
+  if (!Number.isInteger(quota) || quota < 1 || quota > 999) {
+    toast.warning('配额需为 1-999 的整数')
+    return
+  }
+  let expiresAt: number | undefined
+  if (cardForm.value.expiresAt) {
+    const ts = new Date(cardForm.value.expiresAt).getTime()
+    if (!Number.isFinite(ts)) {
+      toast.warning('有效期时间无效')
+      return
+    }
+    if (ts <= Date.now()) {
+      toast.warning('有效期必须晚于当前时间')
+      return
+    }
+    expiresAt = ts
+  }
+  creatingCard.value = true
+  try {
+    const res = await api.post('/api/admin/card-keys', {
+      quota,
+      expiresAt,
+      note: cardForm.value.note.trim() || undefined,
+    })
+    if (res.data.ok) {
+      toast.success(`卡密已生成：${res.data.data?.code || ''}`)
+      cardForm.value = { quota: 1, expiresAt: '', note: '' }
+      await loadCardKeys(true)
+    }
+    else {
+      toast.error(res.data.error || '生成卡密失败')
+    }
+  }
+  catch (e: any) {
+    toast.error(getApiErrorMessage(e, '生成卡密失败'))
+  }
+  finally {
+    creatingCard.value = false
+  }
+}
+
+async function deleteCardKey(card: CardKey) {
+  if (!window.confirm(`确定删除卡密「${card.code}」吗？${card.status === 'unused' ? '删除后将无法用于注册。' : '该卡密已使用，删除记录不影响已注册用户。'}`)) return
+  try {
+    const res = await api.delete(`/api/admin/card-keys/${encodeURIComponent(card.id)}`)
+    if (res.data.ok) {
+      toast.success('卡密已删除')
+      await loadCardKeys(true)
+    }
+    else {
+      toast.error(res.data.error || '删除卡密失败')
+    }
+  }
+  catch (e: any) {
+    toast.error(getApiErrorMessage(e, '删除卡密失败'))
+  }
+}
+
+async function copyCardCode(code: string) {
+  try {
+    if (navigator.clipboard?.writeText) {
+      await navigator.clipboard.writeText(code)
+      toast.success('卡密已复制')
+      return
+    }
+  }
+  catch {
+    // 非 HTTPS 局域网页面可能禁用 Clipboard API，回退到 execCommand。
+  }
+  const textarea = document.createElement('textarea')
+  textarea.value = code
+  textarea.style.position = 'fixed'
+  textarea.style.opacity = '0'
+  document.body.appendChild(textarea)
+  textarea.select()
+  const copied = document.execCommand('copy')
+  document.body.removeChild(textarea)
+  if (copied) toast.success('卡密已复制')
+  else toast.error('复制失败，请手动复制卡密')
+}
+
+function cardStatusLabel(card: CardKey) {
+  if (card.status === 'used') return '已使用'
+  if (card.status === 'expired') return '已过期'
+  return '未使用'
 }
 
 async function toggleRegistration(event: Event) {
@@ -96,11 +225,10 @@ async function createUser() {
     const res = await api.post('/api/admin/users', {
       username,
       password: createForm.value.password,
-      role: createForm.value.role,
     })
     if (res.data.ok) {
-      toast.success(`已创建用户 ${username}`)
-      createForm.value = { username: '', password: '', role: 'user' }
+      toast.success(`已创建普通用户 ${username}，默认配额 1 个账号`)
+      createForm.value = { username: '', password: '' }
       await loadUsers(true)
     }
     else {
@@ -115,7 +243,7 @@ async function createUser() {
   }
 }
 
-async function updateUser(user: AdminUser, patch: { status?: 'active' | 'disabled', role?: 'admin' | 'user' }) {
+async function updateUser(user: AdminUser, patch: { status?: 'active' | 'disabled' }) {
   try {
     const res = await api.patch(`/api/admin/users/${encodeURIComponent(user.id)}`, patch)
     if (res.data.ok) {
@@ -182,6 +310,7 @@ async function deleteUser(user: AdminUser) {
 
 onMounted(() => {
   loadUsers()
+  loadCardKeys()
 })
 </script>
 
@@ -208,10 +337,10 @@ onMounted(() => {
         </div>
         <div>
           <h1>用户管理</h1>
-          <p>创建和管理面板用户；普通用户只能看到并管理自己名下的农场账号。</p>
+          <p>创建和管理面板用户及注册卡密；普通用户只能看到并管理自己名下的农场账号。</p>
         </div>
       </div>
-      <button class="btn btn-ghost" type="button" :disabled="loading" @click="loadUsers()">
+      <button class="btn btn-ghost" type="button" :disabled="loading" @click="loadUsers(); loadCardKeys()">
         <span class="i-carbon-renew" /> 刷新
       </button>
     </header>
@@ -233,8 +362,8 @@ onMounted(() => {
           <strong>{{ activeUsers }}</strong>
         </div>
         <div class="stat-card">
-          <span class="stat-label">管理员</span>
-          <strong>{{ adminUsers }}</strong>
+          <span class="stat-label">可用卡密</span>
+          <strong>{{ availableCardCount }}</strong>
         </div>
         <div class="stat-card">
           <span class="stat-label">托管账号</span>
@@ -245,7 +374,7 @@ onMounted(() => {
       <section class="panel-card settings-card">
         <div>
           <h2>开放注册</h2>
-          <p>关闭后，登录页的注册入口仍会显示，但新用户无法提交注册；管理员可在下方直接创建用户。</p>
+          <p>关闭后，登录页的注册入口仍会显示，但新用户无法提交注册。新用户注册必须填写下方生成的卡密。</p>
         </div>
         <label class="switch-wrap">
           <input type="checkbox" :checked="allowRegistration" :disabled="savingRegistration" @change="toggleRegistration">
@@ -255,6 +384,7 @@ onMounted(() => {
 
       <section class="panel-card">
         <h2>新建用户</h2>
+        <p>管理端直接创建的用户固定为普通用户，默认配额 1 个农场账号。</p>
         <form class="create-form" @submit.prevent="createUser">
           <div class="create-field">
             <span>用户名</span>
@@ -264,21 +394,67 @@ onMounted(() => {
             <span>初始密码</span>
             <BaseInput v-model="createForm.password" type="password" placeholder="字母+数字，至少 6 位" autocomplete="new-password" />
           </div>
-          <div class="create-field create-field--role">
-            <span>角色</span>
-            <select v-model="createForm.role" class="select-input">
-              <option value="user">
-                普通用户
-              </option>
-              <option value="admin">
-                管理员
-              </option>
-            </select>
-          </div>
           <button class="btn btn-primary" type="submit" :disabled="creating">
             <span class="i-carbon-add" /> {{ creating ? '创建中…' : '创建用户' }}
           </button>
         </form>
+      </section>
+
+      <section class="panel-card">
+        <div class="section-head">
+          <div>
+            <h2>卡密管理</h2>
+            <p>用户注册时必须填写卡密，每张卡密仅可使用一次；注册成功后自动获得卡密对应的账号配额。</p>
+          </div>
+          <span class="muted">可用 {{ availableCardCount }} 张</span>
+        </div>
+        <form class="card-form" @submit.prevent="createCardKey">
+          <div class="create-field">
+            <span>配额（可添加账号数）</span>
+            <input v-model.number="cardForm.quota" type="number" min="1" max="999" class="select-input" required>
+          </div>
+          <div class="create-field">
+            <span>有效期至（留空永久有效）</span>
+            <input v-model="cardForm.expiresAt" type="datetime-local" class="select-input">
+          </div>
+          <div class="create-field">
+            <span>备注（可选）</span>
+            <BaseInput v-model="cardForm.note" placeholder="例如：月卡 / 朋友账号" autocomplete="off" />
+          </div>
+          <button class="btn btn-primary" type="submit" :disabled="creatingCard">
+            <span class="i-carbon-add" /> {{ creatingCard ? '生成中…' : '生成卡密' }}
+          </button>
+        </form>
+
+        <div v-if="cardKeysLoading" class="empty">加载中…</div>
+        <div v-else-if="cardKeys.length === 0" class="empty">暂无卡密，点击上方生成一张</div>
+        <div v-else class="card-list">
+          <article v-for="card in cardKeys" :key="card.id" class="card-row">
+            <div class="card-main">
+              <div class="card-code-line">
+                <code class="card-code">{{ card.code }}</code>
+                <span class="badge" :class="card.status === 'unused' ? 'badge-active' : card.status === 'expired' ? 'badge-warn' : 'badge-self'">
+                  {{ cardStatusLabel(card) }}
+                </span>
+                <span class="badge badge-quota">配额 {{ card.quota }}</span>
+              </div>
+              <div class="user-meta">
+                <span>生成：{{ formatTime(card.createdAt) }}</span>
+                <span>有效期：{{ card.expiresAt ? formatTime(card.expiresAt) : '永久有效' }}</span>
+                <span v-if="card.note">备注：{{ card.note }}</span>
+                <span v-if="card.usedByUsername">使用者：{{ card.usedByUsername }} · {{ formatTime(card.usedAt) }}</span>
+              </div>
+            </div>
+            <div class="user-actions">
+              <button class="btn btn-ghost btn-sm" type="button" @click="copyCardCode(card.code)">
+                复制
+              </button>
+              <button class="btn btn-danger btn-sm" type="button" @click="deleteCardKey(card)">
+                删除
+              </button>
+            </div>
+          </article>
+        </div>
       </section>
 
       <section class="panel-card">
@@ -308,7 +484,7 @@ onMounted(() => {
               <div class="user-meta">
                 <span>注册：{{ formatTime(user.createdAt) }}</span>
                 <span>最近登录：{{ formatTime(user.lastLoginAt) }}</span>
-                <span>名下账号：{{ user.accountCount }} 个</span>
+                <span>名下账号：{{ user.accountCount }} / {{ user.role === 'admin' ? '不限' : (user.accountQuota || 1) }}</span>
               </div>
               <div v-if="user.accountCount > 0" class="account-chips">
                 <span v-for="account in user.accounts" :key="account.id" class="account-chip">
@@ -334,14 +510,6 @@ onMounted(() => {
                 @click="updateUser(user, { status: user.status === 'active' ? 'disabled' : 'active' })"
               >
                 {{ user.status === 'active' ? '禁用' : '启用' }}
-              </button>
-              <button
-                v-if="user.id !== userStore.userInfo?.id"
-                class="btn btn-ghost btn-sm"
-                type="button"
-                @click="updateUser(user, { role: user.role === 'admin' ? 'user' : 'admin' })"
-              >
-                {{ user.role === 'admin' ? '降为普通用户' : '设为管理员' }}
               </button>
               <button class="btn btn-ghost btn-sm" type="button" @click="startReset(user)">
                 重置密码
@@ -487,7 +655,15 @@ onMounted(() => {
 
 .create-form {
   display: grid;
-  grid-template-columns: minmax(160px, 1.2fr) minmax(180px, 1.4fr) 150px auto;
+  grid-template-columns: minmax(160px, 1.2fr) minmax(180px, 1.4fr) auto;
+  gap: 12px;
+  align-items: end;
+  margin-top: 14px;
+}
+
+.card-form {
+  display: grid;
+  grid-template-columns: 150px 210px minmax(160px, 1fr) auto;
   gap: 12px;
   align-items: end;
   margin-top: 14px;
@@ -590,6 +766,51 @@ onMounted(() => {
 .badge-self {
   background: rgba(139, 92, 246, 0.14);
   color: #6d28d9;
+}
+
+.badge-quota {
+  background: rgba(59, 130, 246, 0.10);
+  color: #2563eb;
+}
+
+.card-list {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  margin-top: 14px;
+}
+
+.card-row {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 16px;
+  padding: 13px 14px;
+  border: 1px solid var(--surface-border);
+  border-radius: 12px;
+  background: var(--surface-2);
+}
+
+.card-main {
+  min-width: 0;
+  flex: 1;
+}
+
+.card-code-line {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  margin-bottom: 6px;
+}
+
+.card-code {
+  font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+  font-size: 14px;
+  font-weight: 700;
+  letter-spacing: 0.04em;
+  color: var(--theme-text);
+  word-break: break-all;
 }
 
 .user-meta {
@@ -699,12 +920,14 @@ onMounted(() => {
 }
 
 @media (max-width: 820px) {
-  .create-form {
+  .create-form,
+  .card-form {
     grid-template-columns: 1fr;
   }
 
   .settings-card,
-  .user-row {
+  .user-row,
+  .card-row {
     flex-direction: column;
   }
 
