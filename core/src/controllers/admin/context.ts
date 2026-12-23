@@ -10,6 +10,7 @@ export {};
 
 export interface AdminContext {
     tokens: Set<string>;
+    sessions: Map<string, any>;
     app: Application | null;
     server: Server | null;
     io: SocketIOServer | null;
@@ -20,8 +21,10 @@ export interface AdminContext {
 
 function createAdminContext(dataProvider: any, options: { systemUpdate?: any } = {}): AdminContext {
     const tokens = new Set<string>();
+    const sessions = new Map<string, any>();
     return {
         tokens,
+        sessions,
         app: null,
         server: null,
         io: null,
