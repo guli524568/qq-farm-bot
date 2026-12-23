@@ -51,7 +51,7 @@ function mountAuthRoutes(app: Application, ctx: AdminContext): void {
         if (result?.error) {
             const statusCode = result.error === 'rate_limit' ? 429
                 : result.error === 'locked' ? 423
-                    : result.error === 'disabled' ? 403 : 401;
+                    : result.error === 'disabled' || result.error === 'expired' ? 403 : 401;
             adminLogger.warn('登录失败', { username, error: result.error, ip: clientIp });
             return res.status(statusCode).json({
                 ok: false,
@@ -93,11 +93,104 @@ function mountAuthRoutes(app: Application, ctx: AdminContext): void {
         return res.json(result);
     });
 
+    app.post('/api/user/renew', authRequired, (req: Request, res: Response) => {
+        try {
+            const authUser: any = (req as any).authUser || {};
+            const { cardCode } = req.body || {};
+            if (!cardCode) return res.status(400).json({ ok: false, error: '请输入续费卡密' });
+            const result = userStore.renewUser(String(authUser.userId || ''), String(cardCode));
+            if (!result.ok) return res.status(400).json({ ok: false, error: result.error });
+            return res.json({ ok: true, data: result.data });
+        } catch (e: any) {
+            return handleApiError(res, e);
+        }
+    });
+
+    app.post('/api/public/renew', (req: Request, res: Response) => {
+        try {
+            const ip = getClientIp(req);
+            const rateLimit = userStore.checkRateLimit(ip);
+            if (!rateLimit.allowed) {
+                return res.status(429).json({
+                    ok: false,
+                    error: rateLimit.message,
+                    errorType: 'rate_limit',
+                    remainingMs: rateLimit.remainingMs,
+                });
+            }
+            const { username, cardCode } = req.body || {};
+            if (!username) return res.status(400).json({ ok: false, error: '请输入用户名' });
+            if (!cardCode) return res.status(400).json({ ok: false, error: '请输入续费卡密' });
+            const result = userStore.renewUserByUsername(String(username), String(cardCode));
+            if (!result.ok) return res.status(400).json({ ok: false, error: result.error });
+            adminLogger.info('公开续费成功', {
+                username: String(username || ''),
+                cardType: result.data?.cardType || null,
+                ip,
+            });
+            return res.json({ ok: true, data: result.data });
+        } catch (e: any) {
+            return handleApiError(res, e);
+        }
+    });
+
+    app.post('/api/public/reset-password/verify', (req: Request, res: Response) => {
+        try {
+            const ip = getClientIp(req);
+            const rateLimit = userStore.checkRateLimit(ip);
+            if (!rateLimit.allowed) {
+                return res.status(429).json({
+                    ok: false,
+                    error: rateLimit.message,
+                    errorType: 'rate_limit',
+                    remainingMs: rateLimit.remainingMs,
+                });
+            }
+            const { username, cardCode } = req.body || {};
+            if (!username || !cardCode) return res.status(400).json({ ok: false, error: '请提供用户名和卡密' });
+            const result = userStore.verifyCardOwnership(String(username), String(cardCode));
+            if (!result.ok) return res.status(400).json({ ok: false, error: result.error });
+            return res.json({ ok: true });
+        } catch (e: any) {
+            return handleApiError(res, e);
+        }
+    });
+
+    app.post('/api/public/reset-password/confirm', (req: Request, res: Response) => {
+        try {
+            const ip = getClientIp(req);
+            const rateLimit = userStore.checkRateLimit(ip);
+            if (!rateLimit.allowed) {
+                return res.status(429).json({
+                    ok: false,
+                    error: rateLimit.message,
+                    errorType: 'rate_limit',
+                    remainingMs: rateLimit.remainingMs,
+                });
+            }
+            const { username, cardCode, newPassword } = req.body || {};
+            if (!username || !cardCode || !newPassword) {
+                return res.status(400).json({ ok: false, error: '请提供用户名、卡密和新密码' });
+            }
+            const result = userStore.resetPasswordByCard(String(username), String(cardCode), String(newPassword));
+            if (!result.ok) return res.status(400).json({ ok: false, error: result.error });
+            const userId = String(result.data?.user?.id || '');
+            if (userId) revokeUserSessions(ctx, userId);
+            adminLogger.info('找回密码重置成功', { username: String(username || ''), ip });
+            return res.json({ ok: true, message: result.message || '密码重置成功' });
+        } catch (e: any) {
+            return handleApiError(res, e);
+        }
+    });
+
     app.use('/api', (req: Request, res: Response, next: any) => {
         if (
             req.path === '/login'
             || req.path === '/register'
             || req.path === '/auth/registration-config'
+            || req.path === '/public/renew'
+            || req.path === '/public/reset-password/verify'
+            || req.path === '/public/reset-password/confirm'
             || req.path === '/game-version'
             || req.path === '/version'
         ) return next();
