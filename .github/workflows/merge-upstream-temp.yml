@@ -16,16 +16,19 @@ jobs:
           token: ${{ secrets.GITHUB_TOKEN }}
       - name: Merge upstream main
         run: |
-          set -e
+          set -Eeuo pipefail
+          trap 'echo "::error::FAILED exit=$? command=$BASH_COMMAND"' ERR
           git config user.name guli524568
           git config user.email 113813322+guli524568@users.noreply.github.com
           git fetch origin merge/upstream-20261223
           git show FETCH_HEAD:.github/merge_payload.b64 > /tmp/payload.b64
           base64 -d /tmp/payload.b64 | tar -xJf - -C /tmp
+          echo "payload extracted"
           git remote add upstream https://github.com/602832789/qq-farm-bot.git
           git fetch upstream main
           git merge --no-edit upstream/main || true
           conflicts=$(git diff --name-only --diff-filter=U || true)
+          echo "conflicts=[$conflicts]"
           if [ -n "$conflicts" ] && [ "$conflicts" != "web/src/views/Login.vue" ]; then
             echo "Unexpected conflicts:"
             echo "$conflicts"
@@ -34,8 +37,11 @@ jobs:
           git checkout upstream/main -- web/src/views/Login.vue
           git apply --check /tmp/login.patch
           git apply /tmp/login.patch
+          echo "login patch applied"
           python3 /tmp/fix-users.py
           git add web/src/views/Login.vue web/src/views/Users.vue
           git diff --name-only --diff-filter=U
           git commit -m "Merge upstream/main into feature/multi-user-admin"
+          echo "commit created"
           git push origin HEAD:feature/multi-user-admin
+          echo "push complete"
