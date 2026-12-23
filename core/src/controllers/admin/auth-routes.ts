@@ -8,11 +8,13 @@ const { getRuntimeConfig } = require('../../config/config');
 const { getSchedulerRegistrySnapshot } = require('../../services/scheduler');
 const { createModuleLogger } = require('../../services/logger');
 const { readRepoVersion } = require('../../services/web-build-info');
-const adminStore = require('../../models/admin-store');
+const userStore = require('../../models/user-store');
 
 const {
     getClientIp,
-    issueToken,
+    findSession,
+    createSession,
+    revokeUserSessions,
     createAuthRequired,
     getAccId,
     handleApiError,
@@ -23,6 +25,21 @@ const adminLogger = createModuleLogger('admin');
 function mountAuthRoutes(app: Application, ctx: AdminContext): void {
     const authRequired = createAuthRequired(ctx);
 
+    app.get('/api/auth/registration-config', (_req: Request, res: Response) => {
+        res.json({ ok: true, data: userStore.getRegistrationSettings() });
+    });
+
+    app.post('/api/register', (req: Request, res: Response) => {
+        const { username, password } = req.body || {};
+        if (!username || !password) {
+            return res.status(400).json({ ok: false, error: '请输入用户名和密码' });
+        }
+        const result = userStore.registerUser(String(username), String(password));
+        if (!result.ok) return res.status(400).json({ ok: false, error: result.error });
+        adminLogger.info('新用户注册', { username: result.data?.username, ip: getClientIp(req) });
+        return res.status(201).json({ ok: true, data: result.data, message: '注册成功，请登录' });
+    });
+
     app.post('/api/login', (req: Request, res: Response) => {
         const { username, password } = req.body || {};
         if (!username || !password) {
@@ -30,9 +47,11 @@ function mountAuthRoutes(app: Application, ctx: AdminContext): void {
         }
 
         const clientIp = getClientIp(req);
-        const result = adminStore.validateAdmin(String(username), String(password), clientIp);
+        const result = userStore.validateLogin(String(username), String(password), clientIp);
         if (result?.error) {
-            const statusCode = result.error === 'rate_limit' ? 429 : result.error === 'locked' ? 423 : 401;
+            const statusCode = result.error === 'rate_limit' ? 429
+                : result.error === 'locked' ? 423
+                    : result.error === 'disabled' ? 403 : 401;
             adminLogger.warn('登录失败', { username, error: result.error, ip: clientIp });
             return res.status(statusCode).json({
                 ok: false,
@@ -43,15 +62,18 @@ function mountAuthRoutes(app: Application, ctx: AdminContext): void {
             });
         }
 
-        const token = issueToken();
-        ctx.tokens.add(token);
-        adminLogger.info('超级管理员登录成功', { username: result.username, ip: clientIp });
+        const session = createSession(ctx, result);
+        adminLogger.info(result.role === 'admin' ? '管理员登录成功' : '用户登录成功', {
+            username: result.username,
+            role: result.role,
+            ip: clientIp,
+        });
         return res.json({
             ok: true,
             data: {
-                token,
-                role: 'admin',
-                user: { username: result.username },
+                token: session.token,
+                role: session.role,
+                user: { id: session.userId, username: session.username, role: session.role },
                 mustChangePassword: result.mustChangePassword === true,
             },
         });
@@ -62,13 +84,23 @@ function mountAuthRoutes(app: Application, ctx: AdminContext): void {
         if (!oldPassword || !newPassword) {
             return res.status(400).json({ ok: false, error: '请提供原密码和新密码' });
         }
-        const result = adminStore.changePassword(String(oldPassword), String(newPassword));
-        if (result.ok) ctx.tokens.clear();
+        const authUser: any = (req as any).authUser || {};
+        const result = userStore.changePassword(String(authUser.userId || ''), String(oldPassword), String(newPassword));
+        if (result.ok) {
+            revokeUserSessions(ctx, String(authUser.userId || ''));
+            ctx.tokens.clear();
+        }
         return res.json(result);
     });
 
     app.use('/api', (req: Request, res: Response, next: any) => {
-        if (req.path === '/login' || req.path === '/game-version' || req.path === '/version') return next();
+        if (
+            req.path === '/login'
+            || req.path === '/register'
+            || req.path === '/auth/registration-config'
+            || req.path === '/game-version'
+            || req.path === '/version'
+        ) return next();
         return authRequired(req, res, next);
     });
 
@@ -78,13 +110,6 @@ function mountAuthRoutes(app: Application, ctx: AdminContext): void {
 
     /**
      * 面板版本号：读仓库根 `version.json`，**不信构建期常量**。
-     *
-     * 侧边栏原来用的是 vite `define` 烘焙进去的 `__APP_VERSION_LABEL__`，只有
-     * `pnpm build:web` 才会变。提交钩子 bump 版本号之后不重建前端，面板就永远停在旧版本，
-     * 让人误以为改动没生效。这里做成接口后，刷新页面即可同步，和前端有没有重建无关。
-     *
-     * 候选目录按「源码部署 → 容器」的顺序试：容器里没有 `.git`，光靠向上找 git 根
-     * 会落到 `core/` 上读不到文件；两个候选里谁先读到 version.json 就用谁。
      */
     app.get('/api/version', (_req: Request, res: Response) => {
         res.setHeader('Cache-Control', 'no-cache, no-store, must-revalidate');
@@ -106,8 +131,9 @@ function mountAuthRoutes(app: Application, ctx: AdminContext): void {
         res.json({ ok: true, clientVersion, wxClientVersion, botVersion: version });
     });
 
-    app.get('/api/auth/validate', (_req: Request, res: Response) => {
-        res.json({ ok: true, data: { valid: true } });
+    app.get('/api/auth/validate', (req: Request, res: Response) => {
+        const authUser: any = (req as any).authUser || {};
+        res.json({ ok: true, data: { valid: true, user: userStore.getUserInfo(authUser.userId) } });
     });
 
     app.get('/api/scheduler', async (req: Request, res: Response) => {
@@ -132,7 +158,10 @@ function mountAuthRoutes(app: Application, ctx: AdminContext): void {
 
     app.post('/api/logout', (req: Request, res: Response) => {
         const token = (req as any).adminToken;
-        if (token) ctx.tokens.delete(token);
+        if (token) {
+            ctx.tokens.delete(token);
+            if (ctx.sessions && typeof ctx.sessions.delete === 'function') ctx.sessions.delete(token);
+        }
         if (ctx.io && token) {
             for (const socket of ctx.io.sockets.sockets.values()) {
                 if (String((socket.data as any).adminToken || '') === String(token)) socket.disconnect(true);
@@ -141,8 +170,14 @@ function mountAuthRoutes(app: Application, ctx: AdminContext): void {
         res.json({ ok: true });
     });
 
-    app.get('/api/user/me', (_req: Request, res: Response) => {
-        res.json({ ok: true, data: adminStore.getAdminInfo() });
+    app.get('/api/user/me', (req: Request, res: Response) => {
+        const authUser: any = (req as any).authUser || findSession(ctx, String(req.headers['x-admin-token'] || '')) || {};
+        const info = userStore.getUserInfo(String(authUser.userId || '')) || {
+            id: authUser.userId || '',
+            username: authUser.username || '',
+            role: authUser.role || 'user',
+        };
+        res.json({ ok: true, data: info });
     });
 }
 

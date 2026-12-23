@@ -5,9 +5,12 @@ export {};
 const crypto = require('node:crypto');
 const store = require('../../models/store');
 const { normalizeAccountRef, resolveAccountId } = require('../../services/account-resolver');
+const authContext = require('../../services/auth-context');
+const { runWithAuth, getCurrentAuth, isAdminAuth, filterAccountsForAuth, createForbiddenError } = authContext;
 
 interface AuthenticatedRequest extends Request {
     adminToken?: string;
+    authUser?: any;
 }
 
 function getClientIp(req: Request): string {
@@ -26,27 +29,98 @@ function getClientIp(req: Request): string {
 
 const issueToken = (): string => crypto.randomBytes(24).toString('hex');
 
+function findSession(ctx: AdminContext, token: string): any {
+    if (!token) return null;
+    if (ctx.sessions && typeof ctx.sessions.get === 'function') {
+        const existing = ctx.sessions.get(token);
+        if (existing) return existing;
+    }
+    // 兼容旧代码/测试只往 tokens 里塞字符串的场景：无会话记录时按管理员会话处理。
+    if (ctx.tokens.has(token)) {
+        const legacy = { token, userId: 'admin', username: 'admin', role: 'admin', createdAt: Date.now() };
+        if (ctx.sessions && typeof ctx.sessions.set === 'function') ctx.sessions.set(token, legacy);
+        return legacy;
+    }
+    return null;
+}
+
+function createSession(ctx: AdminContext, user: any): any {
+    const token = issueToken();
+    const session = {
+        token,
+        userId: String(user.id || user.userId || ''),
+        username: String(user.username || ''),
+        role: user.role === 'admin' ? 'admin' : 'user',
+        createdAt: Date.now(),
+    };
+    ctx.tokens.add(token);
+    if (ctx.sessions && typeof ctx.sessions.set === 'function') ctx.sessions.set(token, session);
+    return session;
+}
+
+function revokeUserSessions(ctx: AdminContext, userId: string, keepToken = ''): number {
+    let revoked = 0;
+    const uid = String(userId || '');
+    if (ctx.sessions && typeof ctx.sessions.entries === 'function') {
+        for (const [token, session] of ctx.sessions.entries()) {
+            if (token === keepToken) continue;
+            if (String(session?.userId || '') === uid) {
+                ctx.sessions.delete(token);
+                ctx.tokens.delete(token);
+                revoked++;
+                if (ctx.io) {
+                    for (const socket of ctx.io.sockets.sockets.values()) {
+                        if (String((socket.data as any).adminToken || '') === token || String((socket.data as any).userId || '') === uid) {
+                            socket.disconnect(true);
+                        }
+                    }
+                }
+            }
+        }
+    }
+    return revoked;
+}
+
 function createAuthRequired(ctx: AdminContext) {
     return (req: AuthenticatedRequest, res: Response, next: NextFunction): void => {
         const token = String(req.headers['x-admin-token'] || '');
-        if (!token || !ctx.tokens.has(token)) {
+        const session = findSession(ctx, token);
+        if (!token || !session) {
             res.status(401).json({ ok: false, error: 'Unauthorized' });
             return;
         }
         req.adminToken = token;
-        next();
+        req.authUser = session;
+        runWithAuth(session, () => next());
     };
 }
 
+function requireAdmin(req: AuthenticatedRequest, res: Response, next: NextFunction): void {
+    const auth = req.authUser || getCurrentAuth();
+    if (!auth || auth.role !== 'admin') {
+        res.status(403).json({ ok: false, error: '需要管理员权限' });
+        return;
+    }
+    next();
+}
+
 function getAccountList(ctx: AdminContext): any[] {
+    let accounts: any[] = [];
     try {
         if (ctx.provider && typeof ctx.provider.getAccounts === 'function') {
             const data = ctx.provider.getAccounts();
-            if (Array.isArray(data?.accounts)) return data.accounts;
+            if (Array.isArray(data?.accounts)) accounts = data.accounts;
+            else accounts = fallbackAccountList();
+        } else {
+            accounts = fallbackAccountList();
         }
     } catch {
-        // Fall back to persistent storage.
+        accounts = fallbackAccountList();
     }
+    return filterAccountsForAuth(accounts);
+}
+
+function fallbackAccountList(): any[] {
     const data = store.getAccounts ? store.getAccounts() : { accounts: [] };
     return Array.isArray(data.accounts) ? data.accounts : [];
 }
@@ -86,6 +160,11 @@ function handleApiError(res: Response, err: any): void {
     if (protocolMessage) payload.errorMessage = protocolMessage;
     const errorCode = Number(err?.code);
     if (Number.isFinite(errorCode) && errorCode !== 0) payload.errorCode = errorCode;
+    const status = Number(err?.status || err?.statusCode || 0);
+    if (Number.isFinite(status) && status >= 400 && status < 500) {
+        res.status(status).json(payload);
+        return;
+    }
     if (isSoftRuntimeError(err) || isGatewayProtocolError(err)) {
         res.json(payload);
         return;
@@ -96,11 +175,18 @@ function handleApiError(res: Response, err: any): void {
 function resolveAccId(ctx: AdminContext, rawRef: any): string {
     const input = normalizeAccountRef(rawRef);
     if (!input) return '';
-    if (ctx.provider && typeof ctx.provider.resolveAccountId === 'function') {
+    const auth = getCurrentAuth();
+    const admin = isAdminAuth(auth);
+    if (admin && ctx.provider && typeof ctx.provider.resolveAccountId === 'function') {
         const resolvedByProvider = normalizeAccountRef(ctx.provider.resolveAccountId(input));
         if (resolvedByProvider) return resolvedByProvider;
     }
-    return resolveAccountId(getAccountList(ctx), input) || input;
+    const resolved = resolveAccountId(getAccountList(ctx), input);
+    if (!admin) {
+        if (!resolved) throw createForbiddenError('账号不存在或无权访问');
+        return normalizeAccountRef(resolved);
+    }
+    return normalizeAccountRef(resolved) || input;
 }
 
 function getAccId(ctx: AdminContext, req: Request): string {
@@ -122,7 +208,11 @@ function buildKnownFriendGidSettings(accountId: string): {
 module.exports = {
     getClientIp,
     issueToken,
+    findSession,
+    createSession,
+    revokeUserSessions,
     createAuthRequired,
+    requireAdmin,
     getAccountList,
     getAccountIds,
     isSoftRuntimeError,
@@ -132,4 +222,8 @@ module.exports = {
     resolveAccId,
     getAccId,
     buildKnownFriendGidSettings,
+    getCurrentAuth,
+    isAdminAuth,
+    filterAccountsForAuth,
+    createForbiddenError,
 };
