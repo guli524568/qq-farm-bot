@@ -516,12 +516,11 @@ function stopQqPolling() {
   qqPollController = undefined
 }
 
-function resetQqLogin() {
+function resetQqLogin(): Promise<void> {
   const taskId = qqTaskId.value
   qqFlowGuard.invalidate()
   stopQqPolling()
-  if (taskId)
-    void cancelQqLoginTask(taskId)
+  const cancelPromise = taskId ? cancelQqLoginTask(taskId) : Promise.resolve()
   qqTaskId.value = ''
   qqStatus.value = ''
   qqError.value = ''
@@ -529,6 +528,7 @@ function resetQqLogin() {
   qqLoading.value = false
   qqPendingCode = ''
   clearQrNameSubmitTimer()
+  return cancelPromise
 }
 
 function isQqFlowActive(taskId: string, flowVersion: RequestTicket) {
@@ -670,10 +670,15 @@ async function startQqLogin() {
     activeLoginTab.value = 'code'
     return
   }
-  resetQqLogin()
+  const cancelPrevious = resetQqLogin()
   const flowVersion = qqFlowGuard.snapshot()
   qqLoading.value = true
   try {
+    // qq-miniapp-auth 同一时间只有一个 NapCat 工作流；刷新二维码前必须等旧任务取消完成，
+    // 否则新请求会立刻撞上 WORKFLOW_BUSY。
+    await cancelPrevious
+    if (qqFlowGuard.isStale(flowVersion))
+      return
     const response = await api.post('/api/qq-login/tasks')
     const payload = ensureQqApiOk(response, 'QQ 登录二维码获取失败')
     const task = payload?.data
@@ -700,7 +705,7 @@ async function startQqLogin() {
 
 function close() {
   resetWxLogin()
-  resetQqLogin()
+  void resetQqLogin()
   emit('close')
 }
 
@@ -752,7 +757,7 @@ watch(activeLoginTab, (tab) => {
   if (tab !== 'wx_qr')
     resetWxLogin()
   if (tab !== 'qq_qr')
-    resetQqLogin()
+    void resetQqLogin()
 })
 
 watch(() => form.name, (name) => {
@@ -769,7 +774,7 @@ watch(() => form.name, (name) => {
 
 onBeforeUnmount(() => {
   resetWxLogin()
-  resetQqLogin()
+  void resetQqLogin()
 })
 </script>
 
@@ -895,6 +900,9 @@ onBeforeUnmount(() => {
             placeholder="留空时使用 QQ 昵称"
             class="farm-input"
           />
+          <p class="text-xs leading-5 text-[var(--muted-text)]">
+            使用手机 QQ 扫码并确认授权，确认后会自动获取登录 Code 并添加账号。
+          </p>
           <div class="min-h-64 flex flex-col items-center justify-center gap-3">
             <div v-if="qqQrUrl" class="bg-[var(--surface-1)] p-2">
               <img :src="qqQrUrl" alt="QQ登录二维码" class="h-52 w-52">

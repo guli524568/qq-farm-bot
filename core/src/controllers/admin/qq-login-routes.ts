@@ -1,9 +1,9 @@
 import type { Application, Request, Response } from 'express';
 import type { AdminContext } from './context';
-import { cancelLoginTask, createLoginTask, getMiniappCode, QQ_MINIAPP_APP_ID, queryLoginStatus } from '../../services/qq-login/service';
+import { cancelLoginTask, createLoginTask, getMiniappCode, QQ_MINIAPP_APP_ID, queryLoginStatus, testLoginService } from '../../services/qq-login/service';
 export {};
 
-const { createAuthRequired } = require('./middleware');
+const { createAuthRequired, requireAdmin } = require('./middleware');
 
 function publicTask(task: any) {
     return {
@@ -31,6 +31,21 @@ function mountQqLoginRoutes(app: Application, ctx: AdminContext): void {
         }
         catch (error: any) {
             sendError(res, error, 'QQ 登录任务创建失败');
+        }
+    });
+
+    app.post('/api/qq-login/test', requireAdmin, async (req: Request, res: Response) => {
+        try {
+            const body = (req.body && typeof req.body === 'object') ? req.body : {};
+            const endpoint = String(body?.endpoint || '').trim();
+            const signature = String(body?.signature || '').trim();
+            if (!endpoint || !signature)
+                throw new Error('请填写 QQ 扫码服务地址和接口签名');
+            const result = await testLoginService(endpoint, signature);
+            res.json({ ok: true, message: result.message, data: result });
+        }
+        catch (error: any) {
+            sendError(res, error, 'QQ 扫码服务连接测试失败');
         }
     });
 

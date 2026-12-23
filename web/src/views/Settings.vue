@@ -660,6 +660,7 @@ const systemConfigSaving = ref(false)
 const systemConfigSaved = ref(false)
 const systemConfigLoading = ref(false)
 const loginSettingsSaving = ref(false)
+const loginSettingsTesting = ref(false)
 
 const defaultDeviceInfo = {
   os: 'Windows',
@@ -783,12 +784,59 @@ async function loadSystemConfig() {
   }
 }
 
-async function handleSaveLoginSettings() {
-  if (localLoginSettings.value.qqQrLogin
-    && (!localLoginSettings.value.napCatEndpoint.trim() || !localLoginSettings.value.napCatSignature.trim())) {
-    showAlert('开启 QQ 扫码登录前，请配置 NapCat 接口地址和接口签名', 'danger')
+function normalizeLoginEndpoint(value: string) {
+  const endpoint = String(value || '').trim().replace(/\/+$/, '')
+  if (!endpoint)
+    return ''
+  try {
+    const parsed = new URL(endpoint)
+    if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:')
+      return ''
+    return endpoint
+  }
+  catch {
+    return ''
+  }
+}
+
+async function handleTestLoginSettings() {
+  if (!normalizeLoginEndpoint(localLoginSettings.value.napCatEndpoint)
+    || !localLoginSettings.value.napCatSignature.trim()) {
+    showAlert('请先填写完整的 QQ 扫码服务地址和接口签名', 'danger')
     return
   }
+  loginSettingsTesting.value = true
+  try {
+    const { data } = await api.post('/api/qq-login/test', {
+      endpoint: normalizeLoginEndpoint(localLoginSettings.value.napCatEndpoint),
+      signature: localLoginSettings.value.napCatSignature.trim(),
+    })
+    showAlert(
+      data?.ok ? (data?.message || '连接成功') : getApiErrorMessage(data, '连接测试失败'),
+      data?.ok ? 'primary' : 'danger',
+    )
+  }
+  catch (e: any) {
+    showAlert(`连接测试失败: ${getApiErrorMessage(e, '未知错误')}`, 'danger')
+  }
+  finally {
+    loginSettingsTesting.value = false
+  }
+}
+
+async function handleSaveLoginSettings() {
+  const endpoint = localLoginSettings.value.napCatEndpoint.trim().replace(/\/+$/, '')
+  const signature = localLoginSettings.value.napCatSignature.trim()
+  if (endpoint && !normalizeLoginEndpoint(endpoint)) {
+    showAlert('QQ 扫码服务地址格式不正确，请填写完整的 http:// 或 https:// 地址', 'danger')
+    return
+  }
+  if (localLoginSettings.value.qqQrLogin && (!endpoint || !signature)) {
+    showAlert('开启 QQ 扫码登录前，请配置 QQ 扫码服务地址和接口签名', 'danger')
+    return
+  }
+  localLoginSettings.value.napCatEndpoint = endpoint
+  localLoginSettings.value.napCatSignature = signature
   loginSettingsSaving.value = true
   try {
     const { data } = await api.post('/api/settings/login-config', localLoginSettings.value)
@@ -1283,7 +1331,7 @@ async function handleResetSystemConfig() {
             连接设备
           </h3>
           <p class="text-xs text-[var(--muted-text)] -mt-2">
-            添加账号时可用的扫码登录方式与 NapCat 接口参数
+            添加账号时可用的扫码登录方式与 QQ 扫码服务参数
           </p>
 
           <section class="farm-card rounded-lg p-4">
@@ -1316,23 +1364,36 @@ async function handleResetSystemConfig() {
             >
               <BaseInput
                 v-model="localLoginSettings.napCatEndpoint"
-                label="NapCat接口地址"
+                label="QQ 扫码服务地址"
                 type="text"
-                placeholder="http://127.0.0.1:6099"
+                placeholder="http://127.0.0.1:8787"
               />
               <BaseInput
                 v-model="localLoginSettings.napCatSignature"
-                label="NapCat接口签名"
+                label="接口签名（API_SIGNING_SECRET）"
                 type="password"
-                placeholder="请输入 NapCat 接口签名"
+                placeholder="填写 qq-miniapp-auth 的 API_SIGNING_SECRET"
               />
+              <p class="sm:col-span-2 text-xs leading-5 text-[var(--muted-text)]">
+                填写 qq-miniapp-auth 服务的访问地址和 API_SIGNING_SECRET；不是 NapCat WebUI 的 6099 地址。
+              </p>
             </div>
 
-            <div class="mt-3 flex justify-end border-t pt-3">
+            <div class="mt-3 flex flex-wrap items-center justify-end gap-2 border-t pt-3">
+              <BaseButton
+                variant="outline"
+                size="sm"
+                :loading="loginSettingsTesting"
+                :disabled="loginSettingsSaving"
+                @click="handleTestLoginSettings"
+              >
+                测试连接
+              </BaseButton>
               <BaseButton
                 variant="primary"
                 size="sm"
                 :loading="loginSettingsSaving"
+                :disabled="loginSettingsTesting"
                 @click="handleSaveLoginSettings"
               >
                 保存登录设置

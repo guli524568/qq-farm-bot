@@ -793,11 +793,23 @@ function mountAccountRoutes(app: Application, ctx: AdminContext): void {
         }
     });
 
-    app.get('/api/settings/login-config', (_req: Request, res: Response) => {
+    app.get('/api/settings/login-config', (req: Request, res: Response) => {
         try {
             const loginSettings = store.getLoginSettings
                 ? store.getLoginSettings()
                 : { wechatQrLogin: true, qqQrLogin: false, napCatEndpoint: '', napCatSignature: '' };
+            const auth: any = (req as any).authUser || {};
+            if (auth.role !== 'admin') {
+                // 普通用户只需要知道有哪些扫码登录方式可用，接口地址和签名不能泄露。
+                res.json({
+                    ok: true,
+                    data: {
+                        wechatQrLogin: loginSettings.wechatQrLogin !== false,
+                        qqQrLogin: loginSettings.qqQrLogin === true,
+                    },
+                });
+                return;
+            }
             res.json({ ok: true, data: loginSettings });
         } catch (e: any) {
             handleApiError(res, e);

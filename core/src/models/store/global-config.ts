@@ -120,8 +120,19 @@ function getLoginSettings(): LoginSettings {
 
 function setLoginSettings(cfg: Partial<LoginSettings> | undefined): LoginSettings {
     const next = normalizeLoginSettings({ ...getLoginSettings(), ...(cfg || {}) });
+    if (next.napCatEndpoint) {
+        let parsed: URL;
+        try {
+            parsed = new URL(next.napCatEndpoint);
+        }
+        catch {
+            throw new Error('QQ 扫码服务地址格式不正确，请填写完整的 http:// 或 https:// 地址');
+        }
+        if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:')
+            throw new Error('QQ 扫码服务地址需以 http:// 或 https:// 开头');
+    }
     if (next.qqQrLogin && (!next.napCatEndpoint || !next.napCatSignature)) {
-        throw new Error('开启 QQ 扫码登录前，请配置 NapCat 接口地址和接口签名');
+        throw new Error('开启 QQ 扫码登录前，请配置 QQ 扫码服务地址和接口签名');
     }
     saveGlobalConfig({ loginSettings: next });
     return getLoginSettings();

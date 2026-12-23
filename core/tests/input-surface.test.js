@@ -186,6 +186,9 @@ const INPUT_SURFACE = [
 
     // 登录任务：taskId 是内存表的键，不是数值。
     ['qq-login-routes.ts', 'taskId', 'params', 'text', 'route'],
+    // QQ 扫码服务连接测试：地址与签名仅管理员可提交，服务层校验 URL 协议后调用外部健康检查。
+    ['qq-login-routes.ts', 'endpoint', 'body', 'text', 'route'],
+    ['qq-login-routes.ts', 'signature', 'body', 'text', 'route'],
 
     // 在线更新：旧的作业视角路由（system-update-routes.ts）已经退役，
     // 输入面只剩程序更新阶段接口的只读查询，没有需要收敛的数值入参。

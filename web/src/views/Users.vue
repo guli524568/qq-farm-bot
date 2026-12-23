@@ -624,7 +624,6 @@ onMounted(async () => {
     <header class="page-head">
       <div>
         <h1>用户与卡密管理</h1>
-        <p>多用户注册、账号配额、使用有效期与卡密后台（参考 9527-bit 模板优化）</p>
       </div>
       <button class="btn btn-ghost btn-sm" :disabled="loadingUsers || loadingCards" @click="refreshAll()">
         <span class="i-carbon-renew" :class="{ spinning: loadingUsers || loadingCards }" />

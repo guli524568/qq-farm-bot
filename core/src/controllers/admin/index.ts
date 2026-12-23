@@ -222,7 +222,10 @@ function startAdminServer(dataProvider: any): void {
     ];
     app.use((req: any, res: any, next: any) => {
         const reqPath = String(req.path || '');
-        if (ADMIN_ONLY_PREFIXES.some(prefix => reqPath === prefix || reqPath.startsWith(prefix))) {
+        // 普通用户添加账号时需要读取“哪些扫码登录方式已开启”，但接口地址和签名属于管理员配置，
+        // 不能下发给普通用户；GET /api/settings/login-config 在 handler 内按角色裁剪字段。
+        const isSharedLoginConfigRead = req.method === 'GET' && reqPath === '/api/settings/login-config';
+        if (!isSharedLoginConfigRead && ADMIN_ONLY_PREFIXES.some(prefix => reqPath === prefix || reqPath.startsWith(prefix))) {
             return requireAdmin(req, res, next);
         }
         return next();
