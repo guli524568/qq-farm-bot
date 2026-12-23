@@ -2,6 +2,7 @@ export {};
 const { findAccountByRef, normalizeAccountRef, resolveAccountId: resolveAccountIdByList } = require('../services/account-resolver');
 const { getSchedulerRegistrySnapshot } = require('../services/scheduler');
 const { getAccountRuntimeState, setAccountRuntimeState } = require('../services/account-runtime-state');
+const { getCurrentAuth, isAdminAuth, filterAccountsForAuth, createForbiddenError } = require('../services/auth-context');
 
 interface DataProviderOptions {
     workers: Record<string, any>;
@@ -55,13 +56,22 @@ function createDataProvider(options: DataProviderOptions) {
 
     function getStoredAccountsList(): any[] {
         const data = getAccounts();
-        return Array.isArray(data.accounts) ? data.accounts : [];
+        const list = Array.isArray(data.accounts) ? data.accounts : [];
+        return filterAccountsForAuth(list);
     }
 
     function resolveAccountRefId(accountRef: string): string {
         const raw = normalizeAccountRef(accountRef);
         if (!raw) return '';
-        const resolved = resolveAccountIdByList(getStoredAccountsList(), raw);
+        if (raw === 'all') return '';
+        const list = getStoredAccountsList();
+        const resolved = resolveAccountIdByList(list, raw);
+        const auth = getCurrentAuth();
+        if (auth && !isAdminAuth(auth)) {
+            const matched = list.find((account: any) => String(account.id || '') === String(resolved || raw));
+            if (!matched) throw createForbiddenError('账号不存在或无权访问');
+            return String(matched.id);
+        }
         return resolved || raw;
     }
 
@@ -127,26 +137,51 @@ function createDataProvider(options: DataProviderOptions) {
             const opts = (typeof optionsOrLimit === 'object' && optionsOrLimit) ? optionsOrLimit : { limit: optionsOrLimit };
             const max = Math.max(1, Number(opts.limit) || 100);
             const rawRef = normalizeAccountRef(accountRef);
-            const accountId = resolveAccountRefId(accountRef);
+            const auth = getCurrentAuth();
+            const visibleIds = new Set(getStoredAccountsList().map((account: any) => String(account.id || '')));
             if (!rawRef || rawRef === 'all') {
-                return filterLogs(globalLogs, opts).slice(-max);
+                const sourceLogs = auth && !isAdminAuth(auth)
+                    ? globalLogs.filter((log: any) => visibleIds.has(String(log.accountId || '')))
+                    : globalLogs;
+                return filterLogs(sourceLogs, opts).slice(-max);
             }
+            const accountId = resolveAccountRefId(accountRef);
             if (!accountId) return [];
             const accId = String(accountId || '');
             return filterLogs(globalLogs.filter(l => String(l.accountId || '') === accId), opts).slice(-max);
         },
 
-        getAccountLogs: (limit: number) => accountLogs.slice(-limit).reverse(),
+        getAccountLogs: (limit: number) => {
+            const auth = getCurrentAuth();
+            if (!auth || isAdminAuth(auth)) return accountLogs.slice(-limit).reverse();
+            const visibleIds = new Set(getStoredAccountsList().map((account: any) => String(account.id || '')));
+            return accountLogs
+                .filter((item: any) => visibleIds.has(String(item?.accountId ?? item?.account_id ?? '')))
+                .slice(-limit)
+                .reverse();
+        },
         addAccountLog: (action: string, msg: string, accountId?: string, accountName?: string, extra?: any) => addAccountLog(action, msg, accountId, accountName, extra),
 
         clearLogs: (accountRef: string) => {
             const rawRef = normalizeAccountRef(accountRef);
-            const accountId = resolveAccountRefId(accountRef);
-
+            const auth = getCurrentAuth();
             if (!rawRef || rawRef === 'all') {
-                globalLogs.length = 0;
-                return { cleared: 'all' };
+                if (!auth || isAdminAuth(auth)) {
+                    globalLogs.length = 0;
+                    return { cleared: 'all' };
+                }
+                const visibleIds = new Set(getStoredAccountsList().map((account: any) => String(account.id || '')));
+                let removed = 0;
+                for (let i = globalLogs.length - 1; i >= 0; i--) {
+                    if (visibleIds.has(String(globalLogs[i].accountId || ''))) {
+                        globalLogs.splice(i, 1);
+                        removed++;
+                    }
+                }
+                return { cleared: removed };
             }
+
+            const accountId = resolveAccountRefId(accountRef);
 
             if (!accountId) return { cleared: 0 };
 
@@ -719,7 +754,8 @@ function createDataProvider(options: DataProviderOptions) {
         },
 
         getAccounts: () => {
-            const data = getAccounts();
+            const rawData = getAccounts();
+            const data = { ...rawData, accounts: filterAccountsForAuth(Array.isArray(rawData.accounts) ? rawData.accounts : []) };
             data.accounts.forEach((a: any) => {
                 const worker = workers[a.id];
                 a.running = !!worker;
