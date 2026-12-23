@@ -172,7 +172,6 @@ function addOrUpdateAccount(acc: Partial<Account> & { avatarUrl?: string; openid
         }
     } else {
         const id = data.nextId++;
-        if (cleanAccount.id === undefined) cleanAccount.id = String(id);
         touchedAccountId = String(id);
         data.accounts.push({
             id: touchedAccountId,
