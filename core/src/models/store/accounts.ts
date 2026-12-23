@@ -20,7 +20,7 @@ function loadAccounts(): AccountsData {
         if (!raw || !Array.isArray(raw.accounts)) throw new Error('Invalid accounts data');
         const data = normalizeAccountsData(raw);
         // 早期数据可能缺 createdAt（账号排序与「使用天数」都依赖它），
-        // 读到时顺手补齐并落盘一次，避免每次启动都反复归一化。
+        // 读到时顺手补齐并落盘一次，避免每次启动都重新归一化。
         if (raw.accounts.some((account: any) => !Number(account?.createdAt))) saveAccounts(data);
         accountsCache = data;
         return cloneAccounts(data);
@@ -127,6 +127,17 @@ function addOrUpdateAccount(acc: Partial<Account> & { avatarUrl?: string; openid
         cleanAccount.ownerId = String(auth?.userId || 'admin');
     }
     acc = cleanAccount;
+    if (!acc.id && auth && !isAdminAuth(auth)) {
+        const userId = String(auth.userId || '');
+        const { getUserQuota } = require('../../models/user-store');
+        const quota = getUserQuota(userId) || 1;
+        const ownedCount = data.accounts.filter((item: any) => String(item.ownerId || '') === userId).length;
+        if (ownedCount >= quota) {
+            const error: any = new Error(`账号配额已用完（${ownedCount}/${quota}），请联系管理员获取更多配额`);
+            error.status = 400;
+            throw error;
+        }
+    }
     if (acc.id) {
         const idx = data.accounts.findIndex(a => a.id === acc.id);
         if (idx >= 0) {
@@ -143,9 +154,15 @@ function addOrUpdateAccount(acc: Partial<Account> & { avatarUrl?: string; openid
                 updatedAt: Date.now(),
             };
             // 重新扫码 / 手动填 Code / 续期成功都会换 Code 或换长效凭据。
-            // 此时要清掉上一次的失败标记，否则账号管理页会一直显示琥珀色
+            // 此时必须清掉上一次的失败标记，否则账号管理页会一直显示琥珀色
             // 「待续期」，即使凭证已经刷新（用户反馈的“重扫后不是绿色”）。
             // 只有调用方显式传入新的错误信息时才保留它。
+            //
+            // 「换了 Code」与「换了对令牌」必须分开看：只换 Code（loginBuffer 直接
+            // 换码、手动填 Code）并不会延长 access token 的寿命。如果这时也刷新
+            // wxCredentialRefreshedAt，code-watch 与 web 端都会按「最近成功 + 2 小时」
+            // 重算到期时间，真正的续期窗口被整体推后最多 2 小时——token 过期后
+            // 才被发现，表现就是「刚换过码，过一阵还是掉线」。
             const errorClearingKeys = ['code', 'refreshtoken', 'accesstoken', 'loginBuffer', 'wxid', 'openid', 'expires_at'];
             const tokenRotatedKeys = ['refreshtoken', 'accesstoken', 'loginBuffer', 'expires_at'];
             const changed = (key: string) => (acc as any)[key] !== undefined
