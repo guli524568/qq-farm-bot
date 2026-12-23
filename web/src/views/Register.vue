@@ -245,7 +245,7 @@ onMounted(loadConfig)
   padding: 16px;
   border: 1px solid var(--surface-border);
   border-radius: 12px;
-  background: var(--surface-3, var(--surface-2));
+  background: var(--surface-2);
   font-size: 14px;
   line-height: 1.6;
 }
