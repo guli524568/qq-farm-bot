@@ -79,6 +79,7 @@ module.exports = {
     getAccounts: accounts.getAccounts,
     addOrUpdateAccount: accounts.addOrUpdateAccount,
     deleteAccount: accounts.deleteAccount,
+    transferAccountsOwnership: accounts.transferAccountsOwnership,
     getHarvestLink: harvestLinks.getHarvestLink,
     getHarvestLinkSettings: harvestLinks.getHarvestLinkSettings,
     setHarvestLink: harvestLinks.setHarvestLink,
