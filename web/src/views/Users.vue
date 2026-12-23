@@ -188,9 +188,28 @@ onMounted(() => {
 <template>
   <div class="users-page">
     <header class="page-head">
-      <div>
-        <h1>用户管理</h1>
-        <p>创建和管理面板用户；普通用户只能看到并管理自己名下的农场账号。</p>
+      <div class="page-head-main">
+        <div class="page-head-art" aria-hidden="true">
+          <svg viewBox="0 0 96 96" fill="none" xmlns="http://www.w3.org/2000/svg">
+            <defs>
+              <linearGradient id="users-hero-gradient" x1="14" y1="8" x2="82" y2="88" gradientUnits="userSpaceOnUse">
+                <stop stop-color="#60A5FA" />
+                <stop offset="1" stop-color="#8B5CF6" />
+              </linearGradient>
+            </defs>
+            <rect x="4" y="4" width="88" height="88" rx="24" fill="url(#users-hero-gradient)" fill-opacity="0.12" />
+            <circle cx="36" cy="35" r="11" fill="url(#users-hero-gradient)" />
+            <path d="M17 70c0-10.5 8.5-19 19-19s19 8.5 19 19" fill="url(#users-hero-gradient)" fill-opacity="0.86" />
+            <circle cx="64" cy="39" r="8.5" fill="#60A5FA" fill-opacity="0.7" />
+            <path d="M48 70c0-8.8 6.3-16 14.5-16S77 61.2 77 70" fill="#8B5CF6" fill-opacity="0.62" />
+            <circle cx="76" cy="24" r="3" fill="#8B5CF6" fill-opacity="0.55" />
+            <path d="M14 24h7M17.5 20.5v7" stroke="#60A5FA" stroke-width="2.2" stroke-linecap="round" />
+          </svg>
+        </div>
+        <div>
+          <h1>用户管理</h1>
+          <p>创建和管理面板用户；普通用户只能看到并管理自己名下的农场账号。</p>
+        </div>
       </div>
       <button class="btn btn-ghost" type="button" :disabled="loading" @click="loadUsers()">
         <span class="i-carbon-renew" /> 刷新
@@ -257,7 +276,7 @@ onMounted(() => {
             </select>
           </div>
           <button class="btn btn-primary" type="submit" :disabled="creating">
-            <span class="i-carbon-user-plus" /> {{ creating ? '创建中…' : '创建用户' }}
+            <span class="i-carbon-add" /> {{ creating ? '创建中…' : '创建用户' }}
           </button>
         </form>
       </section>
@@ -354,9 +373,33 @@ onMounted(() => {
 
 .page-head {
   display: flex;
-  align-items: flex-start;
+  align-items: center;
   justify-content: space-between;
   gap: 16px;
+}
+
+.page-head-main {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  min-width: 0;
+}
+
+.page-head-art {
+  width: 64px;
+  height: 64px;
+  flex: none;
+  overflow: hidden;
+  border: 1px solid var(--surface-border);
+  border-radius: 18px;
+  background: var(--surface-1);
+  box-shadow: var(--glass-edge);
+}
+
+.page-head-art svg {
+  display: block;
+  width: 100%;
+  height: 100%;
 }
 
 .page-head h1 {
