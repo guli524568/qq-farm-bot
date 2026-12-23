@@ -3,9 +3,12 @@ import { defineStore } from 'pinia'
 import { computed } from 'vue'
 import api, { getApiErrorMessage } from '@/api'
 
+export type UserRole = 'admin' | 'user'
+
 export interface AdminInfo {
+  id?: string
   username: string
-  role: 'admin'
+  role: UserRole
   avatar?: string
   mustChangePassword?: boolean
 }
@@ -13,14 +16,14 @@ export interface AdminInfo {
 export interface LoginResult {
   ok: boolean
   error?: string
-  errorType?: 'rate_limit' | 'locked' | 'invalid_credentials'
+  errorType?: 'rate_limit' | 'locked' | 'invalid_credentials' | 'disabled'
   remainingMs?: number
   /** 密码错误后还剩几次尝试；锁定 / 限流时没有这个字段。 */
   remainingAttempts?: number
   data?: {
     token: string
-    role: 'admin'
-    user: { username: string }
+    role: UserRole
+    user: { id?: string, username: string, role?: UserRole }
     mustChangePassword?: boolean
   }
 }
@@ -31,6 +34,8 @@ export const useUserStore = defineStore('user', () => {
   const isLoggedIn = computed(() => !!token.value)
   const username = computed(() => userInfo.value?.username || '')
   const avatar = computed(() => userInfo.value?.avatar || '')
+  // 兼容旧版本 localStorage：历史管理员记录没有 role 字段，按管理员处理；后端仍会校验权限。
+  const isAdmin = computed(() => (userInfo.value?.role || 'admin') === 'admin')
 
   async function login(username: string, password: string): Promise<LoginResult> {
     try {
@@ -38,8 +43,9 @@ export const useUserStore = defineStore('user', () => {
       if (res.data.ok) {
         token.value = res.data.data.token
         userInfo.value = {
+          id: res.data.data.user?.id || '',
           username: res.data.data.user.username,
-          role: 'admin',
+          role: res.data.data.role || res.data.data.user?.role || 'user',
           mustChangePassword: res.data.data.mustChangePassword,
         }
       }
@@ -84,6 +90,7 @@ export const useUserStore = defineStore('user', () => {
     token,
     userInfo,
     isLoggedIn,
+    isAdmin,
     username,
     avatar,
     login,

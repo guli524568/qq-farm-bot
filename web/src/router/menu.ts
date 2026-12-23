@@ -12,6 +12,8 @@ export interface MenuItem {
   mobileLabel?: string
   showInNav?: boolean
   /** 从导航菜单进入时附带的默认页签参数（如农场商城默认神秘商人），不影响菜单高亮用的纯路径。 */
+  /** 仅管理员可见的菜单项。 */
+  adminOnly?: boolean
   defaultTab?: string
   meta?: {
     fullBleed?: boolean
@@ -106,6 +108,16 @@ export const menuRoutes: MenuItem[] = [
     component: () => import('@/views/CurrencyLedger.vue'),
   },
   {
+    path: 'users',
+    name: 'users',
+    group: 'manage',
+    navLabel: '用户管理',
+    label: '用户管理',
+    icon: 'i-carbon-users',
+    adminOnly: true,
+    component: () => import('@/views/Users.vue'),
+  },
+  {
     path: 'settings',
     name: 'Settings',
     group: 'manage',
@@ -123,8 +135,8 @@ export const menuGroups = [
   { key: 'manage', label: '管理' },
 ] as const
 
-export function visibleMenuRoutes(_isAdmin = true) {
-  return menuRoutes.filter(item => item.showInNav !== false)
+export function visibleMenuRoutes(isAdmin = true) {
+  return menuRoutes.filter(item => item.showInNav !== false && (!item.adminOnly || isAdmin))
 }
 
 export function menuPath(item: Pick<MenuItem, 'path'>) {
