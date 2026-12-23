@@ -113,7 +113,7 @@ export const menuRoutes: MenuItem[] = [
     group: 'manage',
     navLabel: '用户管理',
     label: '用户管理',
-    icon: 'i-carbon-users',
+    icon: 'i-carbon-user-admin',
     adminOnly: true,
     component: () => import('@/views/Users.vue'),
   },
