@@ -99,6 +99,7 @@ COPY --from=prod-deps /app/core/package.json ./package.json
 
 COPY --from=core-builder /app/core/client.js ./client.js
 COPY --from=core-builder /app/core/dist ./dist
+COPY --from=core-builder /app/core/src/config/UpdateCatalog.json ./dist/config/UpdateCatalog.json
 COPY --from=core-builder /app/core/src/gameConfig ./src/gameConfig
 COPY --from=core-builder /app/core/src/proto ./src/proto
 RUN mkdir -p src/utils data/logs
