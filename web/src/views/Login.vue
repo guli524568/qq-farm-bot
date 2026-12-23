@@ -264,7 +264,7 @@ onBeforeUnmount(() => clearInterval(ticker))
               QQ农场智能助手
             </h1>
             <p class="logo-subtitle">
-              超级管理员登录
+              账号登录
             </p>
           </div>
         </header>
@@ -331,6 +331,12 @@ onBeforeUnmount(() => clearInterval(ticker))
             <i class="submit-btn__spinner" aria-hidden="true" />
             <svg class="submit-btn__check" viewBox="0 0 26 26" aria-hidden="true"><path d="M6 13.5l4.5 4.5L20 8.5" /></svg>
           </button>
+          <div class="register-row">
+            还没有账号？
+            <RouterLink to="/register" class="register-link">
+              注册新账号
+            </RouterLink>
+          </div>
         </form>
 
         <footer class="card-footer">
@@ -438,6 +444,23 @@ onBeforeUnmount(() => clearInterval(ticker))
   gap: 14px;
   padding-bottom: 22px;
   border-bottom: 1px solid var(--surface-border);
+}
+
+.register-row {
+  margin-top: 16px;
+  text-align: center;
+  font-size: 13px;
+  color: var(--muted-text);
+}
+
+.register-link {
+  color: var(--ui-primary, #3b82f6);
+  font-weight: 600;
+  text-decoration: none;
+}
+
+.register-link:hover {
+  text-decoration: underline;
 }
 
 .logo-icon {
