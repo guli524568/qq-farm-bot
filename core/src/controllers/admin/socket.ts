@@ -25,6 +25,8 @@ const realtimeLogBatcher = createRealtimeLogBatcher({
 const {
     resolveAccId,
     findSession,
+    getSessionRejection,
+    invalidateSessionToken,
 } = require('./middleware');
 
 function applySocketSubscription(ctx: AdminContext, socket: any, accountRef: string = ''): void {
@@ -103,6 +105,11 @@ function setupSocketIO(ctx: AdminContext): void {
         const session = findSession(ctx, token);
         if (!token || !session) {
             return next(new Error('Unauthorized'));
+        }
+        const rejection = getSessionRejection(session);
+        if (rejection) {
+            invalidateSessionToken(ctx, token);
+            return next(new Error(rejection.error || 'Unauthorized'));
         }
         socket.data.adminToken = token;
         socket.data.authUser = session;
