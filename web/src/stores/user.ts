@@ -16,7 +16,7 @@ export interface AdminInfo {
 export interface LoginResult {
   ok: boolean
   error?: string
-  errorType?: 'rate_limit' | 'locked' | 'invalid_credentials' | 'disabled'
+  errorType?: 'rate_limit' | 'locked' | 'invalid_credentials' | 'disabled' | 'expired'
   remainingMs?: number
   /** 密码错误后还剩几次尝试；锁定 / 限流时没有这个字段。 */
   remainingAttempts?: number

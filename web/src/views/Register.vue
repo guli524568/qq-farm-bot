@@ -109,7 +109,7 @@ onMounted(loadConfig)
           <label class="field">
             <span>卡密</span>
             <BaseInput v-model="cardKey" placeholder="请输入管理员提供的卡密" autocomplete="off" />
-            <small>注册必须填写卡密，每张卡密仅可使用一次；注册成功后自动获得卡密对应的账号配额</small>
+            <small>注册必须填写时间卡密，每张卡密仅可使用一次；注册后获得卡密设置的账号配额和有效期</small>
           </label>
 
           <label class="field">
