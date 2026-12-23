@@ -1,0 +1,28 @@
+name: Sync QQ panel changes
+
+on:
+  push:
+    branches:
+      - sync/qq-panel-20261223
+
+permissions:
+  contents: write
+
+jobs:
+  sync:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout target branch
+        uses: actions/checkout@v4
+        with:
+          ref: feature/multi-user-admin
+          fetch-depth: 0
+      - name: Apply bundled commit and push
+        run: |
+          set -euo pipefail
+          git config user.name "github-actions[bot]"
+          git config user.email "github-actions[bot]@users.noreply.github.com"
+          git fetch origin sync/qq-panel-20261223
+          git show origin/sync/qq-panel-20261223:sync-qq-panel.patch.b64 | base64 -d | gunzip > /tmp/qq-panel.mbox
+          git am /tmp/qq-panel.mbox
+          git push origin HEAD:feature/multi-user-admin
