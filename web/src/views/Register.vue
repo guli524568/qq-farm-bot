@@ -6,6 +6,7 @@ import BaseInput from '@/components/ui/BaseInput.vue'
 import BrandMark from '@/components/ui/BrandMark.vue'
 
 const router = useRouter()
+const cardKey = ref('')
 const username = ref('')
 const password = ref('')
 const confirmPassword = ref('')
@@ -36,6 +37,7 @@ async function loadConfig() {
 }
 
 function validate(): string {
+  if (!cardKey.value.trim()) return '请输入卡密'
   if (!usernameValid.value.valid) return usernameValid.value.message || '请输入用户名'
   if (password.value.length < 6) return '密码长度至少 6 位'
   if (!/[a-z]/.test(password.value) && !/[A-Z]/.test(password.value)) return '密码需包含字母'
@@ -50,7 +52,11 @@ async function handleSubmit() {
   if (errorMessage.value) return
   loading.value = true
   try {
-    const res = await api.post('/api/register', { username: username.value.trim(), password: password.value })
+    const res = await api.post('/api/register', {
+      username: username.value.trim(),
+      password: password.value,
+      cardKey: cardKey.value.trim(),
+    })
     if (res.data.ok) {
       succeeded.value = true
       setTimeout(() => router.push('/login'), 1200)
@@ -100,6 +106,12 @@ onMounted(loadConfig)
         </div>
 
         <form v-else class="register-form" @submit.prevent="handleSubmit">
+          <label class="field">
+            <span>卡密</span>
+            <BaseInput v-model="cardKey" placeholder="请输入管理员提供的卡密" autocomplete="off" />
+            <small>注册必须填写卡密，每张卡密仅可使用一次；注册成功后自动获得卡密对应的账号配额</small>
+          </label>
+
           <label class="field">
             <span>用户名</span>
             <BaseInput v-model="username" placeholder="3-32 位字母、数字或下划线" autocomplete="username" />
