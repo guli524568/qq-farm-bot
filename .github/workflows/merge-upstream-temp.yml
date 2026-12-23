@@ -22,7 +22,7 @@ jobs:
           git config user.email 113813322+guli524568@users.noreply.github.com
           git fetch origin merge/upstream-20261223
           git show FETCH_HEAD:.github/merge_payload.b64 > /tmp/payload.b64
-          base64 -d /tmp/payload.b64 | tar -xJf - -C /tmp
+          python3 -c "import base64,lzma,io,tarfile; tf=tarfile.open(fileobj=io.BytesIO(lzma.decompress(base64.b64decode(open('/tmp/payload.b64','rb').read())))); tf.extractall('/tmp'); tf.close()"
           echo "payload extracted"
           git remote add upstream https://github.com/602832789/qq-farm-bot.git
           git fetch upstream main
