@@ -5,7 +5,7 @@ export {};
 const userStore = require('../../models/user-store');
 const store = require('../../models/store');
 const { clearAccountRuntimeState } = require('../../services/account-runtime-state');
-const { getCurrentAuth, createForbiddenError } = require('../../services/auth-context');
+const { getCurrentAuth } = require('../../services/auth-context');
 const { handleApiError, revokeUserSessions, requireAdmin } = require('./middleware');
 
 function mountAdminUserRoutes(app: Application, ctx: AdminContext): void {
@@ -32,10 +32,33 @@ function mountAdminUserRoutes(app: Application, ctx: AdminContext): void {
         try {
             const { username, password, quota } = req.body || {};
             if (!username || !password) return res.status(400).json({ ok: false, error: '请输入用户名和密码' });
-            // 管理端创建的用户固定为普通用户，配额默认 1，可在卡密管理中按需生成更高配额。
+            // 管理端创建的用户固定为普通用户，默认配额 1，可在卡密管理中按需生成更高配额。
             const result = userStore.createUserByAdmin(String(username), String(password), quota);
             if (!result.ok) return res.status(400).json({ ok: false, error: result.error });
             res.status(201).json({ ok: true, data: result.data });
+        } catch (e: any) {
+            handleApiError(res, e);
+        }
+    });
+
+    app.post('/api/admin/users/clear-expired', requireAdmin, (req: Request, res: Response) => {
+        try {
+            const auth: any = (req as any).authUser || getCurrentAuth() || {};
+            const result = userStore.clearExpiredUsers();
+            if (result.ok && result.deletedCount > 0) {
+                const adminId = String(auth.userId || 'admin');
+                for (const userId of result.deletedUserIds || []) {
+                    const targetId = String(userId || '');
+                    if (!targetId) continue;
+                    try {
+                        store.transferAccountsOwnership(targetId, adminId);
+                    } catch {
+                        // 账号转交失败不阻断用户清理
+                    }
+                    revokeUserSessions(ctx, targetId);
+                }
+            }
+            res.json(result);
         } catch (e: any) {
             handleApiError(res, e);
         }
@@ -49,9 +72,14 @@ function mountAdminUserRoutes(app: Application, ctx: AdminContext): void {
             if (targetId === String(auth.userId || '') && body.status === 'disabled') {
                 return res.status(400).json({ ok: false, error: '不能禁用当前登录的管理员账号' });
             }
+            const before = userStore.getUserRecordById(targetId);
+            if (!before) return res.status(404).json({ ok: false, error: '用户不存在' });
             const result = userStore.updateUserByAdmin(targetId, body);
             if (!result.ok) return res.status(400).json({ ok: false, error: result.error });
-            if (body.status === 'disabled') revokeUserSessions(ctx, targetId);
+            const usernameChanged = body.newUsername !== undefined || body.username !== undefined;
+            if (body.status === 'disabled' || body.password || usernameChanged) {
+                revokeUserSessions(ctx, targetId);
+            }
             res.json({ ok: true, data: result.data });
         } catch (e: any) {
             handleApiError(res, e);
@@ -67,6 +95,19 @@ function mountAdminUserRoutes(app: Application, ctx: AdminContext): void {
             if (!result.ok) return res.status(400).json({ ok: false, error: result.error });
             revokeUserSessions(ctx, targetId);
             res.json({ ok: true, message: result.message || '密码已重置' });
+        } catch (e: any) {
+            handleApiError(res, e);
+        }
+    });
+
+    app.post('/api/admin/users/:id/renew', requireAdmin, (req: Request, res: Response) => {
+        try {
+            const targetId = String(req.params.id || '');
+            const { cardCode } = req.body || {};
+            if (!cardCode) return res.status(400).json({ ok: false, error: '请输入续费卡密' });
+            const result = userStore.renewUser(targetId, String(cardCode));
+            if (!result.ok) return res.status(400).json({ ok: false, error: result.error });
+            res.json({ ok: true, data: result.data });
         } catch (e: any) {
             handleApiError(res, e);
         }
@@ -118,7 +159,37 @@ function mountAdminUserRoutes(app: Application, ctx: AdminContext): void {
             const auth: any = (req as any).authUser || getCurrentAuth() || {};
             const result = userStore.createCardKeyByAdmin(req.body || {}, String(auth.userId || 'admin'));
             if (!result.ok) return res.status(400).json({ ok: false, error: result.error });
-            res.status(201).json({ ok: true, data: result.data });
+            res.status(201).json({
+                ok: true,
+                data: result.data,
+                batch: result.batch === true,
+                count: result.count || 1,
+            });
+        } catch (e: any) {
+            handleApiError(res, e);
+        }
+    });
+
+    app.post('/api/admin/card-keys/batch-delete', requireAdmin, (req: Request, res: Response) => {
+        try {
+            const body = req.body || {};
+            const ids = body.ids ?? body.codes;
+            const result = userStore.deleteCardKeysBatch(ids);
+            if (!result.ok) return res.status(400).json({ ok: false, error: result.error });
+            res.json(result);
+        } catch (e: any) {
+            handleApiError(res, e);
+        }
+    });
+
+    app.patch('/api/admin/card-keys/:id', requireAdmin, (req: Request, res: Response) => {
+        try {
+            const result = userStore.updateCardKeyByAdmin(String(req.params.id || ''), req.body || {});
+            if (!result.ok) {
+                const status = result.error === '卡密不存在' ? 404 : 400;
+                return res.status(status).json({ ok: false, error: result.error });
+            }
+            res.json({ ok: true, data: result.data });
         } catch (e: any) {
             handleApiError(res, e);
         }
