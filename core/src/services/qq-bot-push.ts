@@ -157,6 +157,24 @@ let activeService: any = null;
 const DEFAULT_APP_ID = '';
 const DEFAULT_EVENT_KEYS = ['sell_success', '照顾好友', '领取任务', 'ranch_task_claim', 'ranch_steal', 'ranch_cleanFriend', '收获作物', '神秘商人自动购买'];
 
+/**
+ * 解析某个账号的接收用户：
+ *  - accountRoutes 里存在该账号 key：显式配置，空数组表示明确关闭（不推给任何人）；
+ *  - key 不存在：未配置，回退给默认用户 openid。
+ */
+function resolveRecipientsForAccount(
+    config: { openid?: string; accountRoutes?: Record<string, string[]> },
+    accountId: string,
+): string[] {
+    const key = String(accountId || '');
+    const routes = config && config.accountRoutes && typeof config.accountRoutes === 'object' ? config.accountRoutes : {};
+    if (Object.prototype.hasOwnProperty.call(routes, key)) {
+        const routed = routes[key];
+        return Array.isArray(routed) ? routed.map(o => String(o || '')).filter(Boolean) : [];
+    }
+    return config && config.openid ? [String(config.openid)] : [];
+}
+
 function createQqBotPushService(options: any = {}) {
     const store = options.store;
     const log: (tag: string, msg: string, extra?: any) => void = typeof options.log === 'function'
@@ -302,12 +320,9 @@ function createQqBotPushService(options: any = {}) {
         return { ...config, eventKeys: [...config.eventKeys] };
     }
 
-    // 账号的接收用户列表：优先用 accountRoutes 配置，否则用默认 openid
+    // 账号的接收用户列表：显式配置（含空数组=关闭）优先，未配置才回退默认 openid
     function getRecipientsForAccount(accountId: string): string[] {
-        const key = String(accountId || '');
-        const routed = config.accountRoutes[key];
-        if (Array.isArray(routed) && routed.length) return routed.filter(o => !!o);
-        return config.openid ? [config.openid] : [];
+        return resolveRecipientsForAccount(config, accountId);
     }
 
     function setConfig(input: any): QqBotPushConfig {
@@ -1444,4 +1459,4 @@ function getActiveQqBotPush() {
     return activeService;
 }
 
-module.exports = { createQqBotPushService, getActiveQqBotPush, decorateMessageWithIcons };
+module.exports = { createQqBotPushService, getActiveQqBotPush, decorateMessageWithIcons, resolveRecipientsForAccount };
