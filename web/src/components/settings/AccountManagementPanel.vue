@@ -1,15 +1,20 @@
 <script setup lang="ts">
-import { useNow } from '@vueuse/core'
+import type { AccountOwnerProfile, ManagedAccountGroup } from '@/utils/account-management'
+import { useNow, useStorage } from '@vueuse/core'
 import { storeToRefs } from 'pinia'
-import { computed, nextTick, onBeforeUnmount, onMounted, ref } from 'vue'
+import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
+import api from '@/api'
 import AccountModal from '@/components/AccountModal.vue'
 import ConfirmModal from '@/components/ConfirmModal.vue'
 import AccountKeepAliveCard from '@/components/settings/AccountKeepAliveCard.vue'
 import HarvestLinkSettings from '@/components/settings/HarvestLinkSettings.vue'
 import BaseButton from '@/components/ui/BaseButton.vue'
+import BaseInput from '@/components/ui/BaseInput.vue'
 import DangerConfirmDialog from '@/components/ui/DangerConfirmDialog.vue'
 import { getPlatformClass, getPlatformLabel, useAccountStore } from '@/stores/account'
 import { useStatusStore } from '@/stores/status'
+import { useUserStore } from '@/stores/user'
+import { buildAccountGroups, filterAccountGroups } from '@/utils/account-management'
 import { getAccountRuntimeStatus, isAccountActive } from '@/utils/account-runtime'
 import { getCredentialStatus } from '@/utils/credential-status'
 
@@ -17,12 +22,91 @@ const emit = defineEmits<{ openSettings: [account: any] }>()
 
 const accountStore = useAccountStore()
 const statusStore = useStatusStore()
+const userStore = useUserStore()
 const { accounts, loading: accountsLoading, currentAccountId } = storeToRefs(accountStore)
 const { status: runtimeStatus } = storeToRefs(statusStore)
+const { isAdmin, username: currentUsername, userInfo } = storeToRefs(userStore)
 
 const now = useNow({ interval: 1000 })
 
 const togglingId = ref('')
+
+const ownerProfiles = ref<Record<string, AccountOwnerProfile>>({})
+const ownerOrder = ref<string[]>([])
+const searchQuery = ref('')
+const collapsedGroups = useStorage<string[]>('account_management_collapsed_groups', [])
+const searchCollapsedGroups = ref<string[]>([])
+
+const currentUserId = computed(() => String(userInfo.value?.id || ''))
+const selfOwnerId = computed(() => currentUserId.value || (isAdmin.value ? 'admin' : ''))
+const normalizedQuery = computed(() => searchQuery.value.trim().toLowerCase())
+const isSearching = computed(() => normalizedQuery.value.length > 0)
+
+async function loadOwnerProfiles() {
+  if (!isAdmin.value)
+    return
+  try {
+    const res: any = await api.get('/api/admin/users')
+    const users = Array.isArray(res.data?.data?.users) ? res.data.data.users : []
+    const profiles: Record<string, AccountOwnerProfile> = {}
+    const order: string[] = []
+    for (const user of users) {
+      const id = String(user?.id || '').trim()
+      if (!id)
+        continue
+      profiles[id] = {
+        username: String(user?.username || id),
+        role: user?.role === 'admin' ? 'admin' : 'user',
+      }
+      order.push(id)
+    }
+    ownerProfiles.value = profiles
+    ownerOrder.value = order
+  }
+  catch {
+    // 用户目录拉取失败时退回展示 ownerId，不影响账号列表和操作。
+  }
+}
+
+const groups = computed<ManagedAccountGroup[]>(() => buildAccountGroups(accounts.value, {
+  profiles: ownerProfiles.value,
+  order: ownerOrder.value,
+  selfOwnerId: selfOwnerId.value,
+  currentUsername: currentUsername.value,
+}))
+
+const visibleGroups = computed(() => filterAccountGroups(groups.value, searchQuery.value))
+
+const matchedAccountCount = computed(() => visibleGroups.value.reduce((sum, group) => sum + group.visibleAccounts.length, 0))
+
+watch(normalizedQuery, () => {
+  searchCollapsedGroups.value = []
+})
+
+function groupDomId(ownerKey: string) {
+  return `account-group-${ownerKey.replace(/[^\w-]/g, '_')}`
+}
+
+function isGroupExpanded(group: ManagedAccountGroup) {
+  if (isSearching.value)
+    return !searchCollapsedGroups.value.includes(group.key)
+  const collapsed = Array.isArray(collapsedGroups.value) ? collapsedGroups.value : []
+  return !collapsed.includes(group.key)
+}
+
+function toggleGroup(group: ManagedAccountGroup) {
+  const key = group.key
+  if (isSearching.value) {
+    searchCollapsedGroups.value = searchCollapsedGroups.value.includes(key)
+      ? searchCollapsedGroups.value.filter(item => item !== key)
+      : [...searchCollapsedGroups.value, key]
+    return
+  }
+  const current = Array.isArray(collapsedGroups.value) ? collapsedGroups.value : []
+  collapsedGroups.value = current.includes(key)
+    ? current.filter(item => item !== key)
+    : [...current, key]
+}
 
 // 账号列表默认没有轮询：登录只持续几秒，点「启动」后列表不再刷新，
 // 「登录中 / 掉线重登 / 停止中」的动画根本看不到。面板打开期间按状态自适应刷新：
@@ -46,6 +130,7 @@ function scheduleAccountPoll() {
   }, hasTransientAccount.value ? 3000 : 15000)
 }
 onMounted(scheduleAccountPoll)
+onMounted(loadOwnerProfiles)
 onBeforeUnmount(() => {
   if (pollTimer)
     window.clearTimeout(pollTimer)
@@ -249,7 +334,7 @@ async function refreshWxCredentials() {
           账号管理
         </h3>
         <p class="mt-1 text-xs text-[var(--muted-text)]">
-          共 {{ accounts.length }} 个账号，其中微信 {{ wxAccountCount }} 个
+          共 {{ accounts.length }} 个账号，其中微信 {{ wxAccountCount }} 个<span v-if="groups.length > 1">，分属 {{ groups.length }} 位用户</span>
         </p>
       </div>
       <div class="flex flex-wrap gap-2">
@@ -297,131 +382,200 @@ async function refreshWxCredentials() {
       </BaseButton>
     </div>
 
-    <div v-else class="grid grid-cols-1 gap-4 sm:grid-cols-2 xl:grid-cols-3">
-      <div
-        v-for="acc in accounts"
-        :key="acc.id"
-        class="farm-content-card flex flex-col cursor-pointer border rounded-lg bg-[var(--surface-1)] p-3 shadow transition-all duration-200 sm:p-4"
-        :class="String(currentAccountId) === String(acc.id) ? 'ring-2' : 'border-transparent'"
-        :style="String(currentAccountId) === String(acc.id)
-          ? { borderColor: 'var(--theme-primary)', backgroundColor: 'rgba(var(--theme-primary-rgb, 59, 130, 246), 0.1)' }
-          : {}"
-        @click="selectAccount(acc)"
-      >
-        <div class="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between sm:gap-4">
-          <div class="min-w-0 flex flex-1 items-center gap-3">
-            <div class="h-10 w-10 flex shrink-0 items-center justify-center overflow-hidden rounded-full bg-[var(--surface-2)] sm:h-12 sm:w-12">
-              <img
-                v-if="canShowAccountAvatar(acc)"
-                :src="getAccountAvatar(acc)"
-                class="h-full w-full object-cover"
-                @error="handleAccountAvatarError(acc)"
+    <template v-else>
+      <div class="account-toolbar flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+        <div class="w-full sm:max-w-md" role="search">
+          <BaseInput
+            v-model="searchQuery"
+            clearable
+            placeholder="搜索账号名称、昵称、QQ 号或所属用户"
+            aria-label="搜索账号"
+            @keydown.esc="searchQuery = ''"
+          >
+            <template #prefix>
+              <span class="i-carbon-search text-sm" aria-hidden="true" />
+            </template>
+          </BaseInput>
+        </div>
+        <p class="text-xs text-[var(--muted-text)] tabular-nums" role="status">
+          <template v-if="isSearching">
+            找到 <span class="text-[var(--theme-text)] font-semibold">{{ matchedAccountCount }}</span> 个账号
+          </template>
+          <template v-else>
+            {{ groups.length }} 位用户 · {{ accounts.length }} 个账号
+          </template>
+        </p>
+      </div>
+
+      <div v-if="isSearching && visibleGroups.length === 0" class="rounded-lg bg-[var(--surface-1)] py-10 text-center shadow">
+        <span class="i-carbon-search mb-3 inline-block text-3xl text-[var(--muted-text)]" />
+        <p class="mb-3 text-sm text-[var(--muted-text)]">
+          没有找到匹配“{{ searchQuery.trim() }}”的账号
+        </p>
+        <BaseButton variant="text" size="sm" @click="searchQuery = ''">
+          清除搜索
+        </BaseButton>
+      </div>
+
+      <div v-else class="space-y-4">
+        <section
+          v-for="group in visibleGroups"
+          :key="group.key"
+          class="account-group"
+          :aria-label="`${group.title} 的账号`"
+        >
+          <button
+            type="button"
+            class="account-group-head"
+            :aria-expanded="isGroupExpanded(group)"
+            :aria-controls="groupDomId(group.key)"
+            :title="isGroupExpanded(group) ? '收起该用户的账号' : '展开该用户的账号'"
+            @click="toggleGroup(group)"
+          >
+            <span class="account-group-badge" aria-hidden="true">USER</span>
+            <span class="min-w-0 flex-1">
+              <span class="account-group-title">
+                <span class="truncate">{{ group.title }}</span>
+                <span v-if="group.isSelf" class="account-group-self">我</span>
+              </span>
+              <span class="account-group-meta">
+                {{ group.roleLabel }} · {{ group.visibleAccounts.length === group.accounts.length
+                  ? `${group.accounts.length} 个账号`
+                  : `匹配 ${group.visibleAccounts.length} / ${group.accounts.length} 个账号` }}
+              </span>
+            </span>
+            <span :class="isGroupExpanded(group) ? 'i-carbon-chevron-up' : 'i-carbon-chevron-down'" class="account-group-chevron" aria-hidden="true" />
+          </button>
+          <div v-show="isGroupExpanded(group)" :id="groupDomId(group.key)" class="account-group-body">
+            <div class="grid grid-cols-1 gap-4 sm:grid-cols-2 xl:grid-cols-3">
+              <div
+                v-for="acc in group.visibleAccounts"
+                :key="acc.id"
+                class="farm-content-card flex flex-col cursor-pointer border rounded-lg bg-[var(--surface-1)] p-3 shadow transition-all duration-200 sm:p-4"
+                :class="String(currentAccountId) === String(acc.id) ? 'ring-2' : 'border-transparent'"
+                :style="String(currentAccountId) === String(acc.id)
+                  ? { borderColor: 'var(--theme-primary)', backgroundColor: 'rgba(var(--theme-primary-rgb, 59, 130, 246), 0.1)' }
+                  : {}"
+                @click="selectAccount(acc)"
               >
-              <span v-else class="i-carbon-user text-xl text-[var(--muted-text)] sm:text-2xl" />
-            </div>
-            <div class="min-w-0 flex-1">
-              <h4 class="truncate text-base font-bold sm:text-lg">
-                {{ acc.name || acc.nick || acc.id }}
-              </h4>
-              <div class="mt-0.5 flex flex-wrap items-center gap-1.5">
-                <span
-                  v-if="acc.platform"
-                  class="rounded px-1.5 py-0.5 text-[10px] leading-tight font-medium"
-                  :class="getPlatformClass(acc.platform)"
-                >
-                  {{ getPlatformLabel(acc.platform) }}
-                </span>
-                <span v-if="acc.uin" class="truncate text-xs text-[var(--muted-text)] sm:text-sm">
-                  {{ acc.uin }}
-                </span>
+                <div class="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between sm:gap-4">
+                  <div class="min-w-0 flex flex-1 items-center gap-3">
+                    <div class="h-10 w-10 flex shrink-0 items-center justify-center overflow-hidden rounded-full bg-[var(--surface-2)] sm:h-12 sm:w-12">
+                      <img
+                        v-if="canShowAccountAvatar(acc)"
+                        :src="getAccountAvatar(acc)"
+                        class="h-full w-full object-cover"
+                        @error="handleAccountAvatarError(acc)"
+                      >
+                      <span v-else class="i-carbon-user text-xl text-[var(--muted-text)] sm:text-2xl" />
+                    </div>
+                    <div class="min-w-0 flex-1">
+                      <h4 class="truncate text-base font-bold sm:text-lg">
+                        {{ acc.name || acc.nick || acc.id }}
+                      </h4>
+                      <div class="mt-0.5 flex flex-wrap items-center gap-1.5">
+                        <span
+                          v-if="acc.platform"
+                          class="rounded px-1.5 py-0.5 text-[10px] leading-tight font-medium"
+                          :class="getPlatformClass(acc.platform)"
+                        >
+                          {{ getPlatformLabel(acc.platform) }}
+                        </span>
+                        <span v-if="acc.uin" class="truncate text-xs text-[var(--muted-text)] sm:text-sm">
+                          {{ acc.uin }}
+                        </span>
+                      </div>
+                    </div>
+                  </div>
+                  <div class="flex items-center justify-end gap-2 sm:flex-col sm:items-end">
+                    <BaseButton
+                      variant="secondary"
+                      size="sm"
+                      class="account-toggle border rounded-full shadow-sm transition-all duration-500 ease-in-out sm:min-w-20 active:scale-95"
+                      :class="isAccountActive(acc) ? 'border-[color-mix(in_srgb,var(--ui-danger)_40%,transparent)] bg-[var(--ui-danger-soft)] text-[var(--ui-danger)] hover:bg-[var(--ui-danger-soft)] focus:ring-[color-mix(in_srgb,var(--ui-danger)_40%,transparent)] active:border-[color-mix(in_srgb,var(--ui-danger)_40%,transparent)]' : 'border-[color-mix(in_srgb,var(--ui-success)_40%,transparent)] bg-[var(--ui-success-soft)] text-[var(--ui-success)] hover:bg-[var(--ui-success-soft)] focus:ring-[color-mix(in_srgb,var(--ui-success)_40%,transparent)] active:border-[color-mix(in_srgb,var(--ui-success)_40%,transparent)]'"
+                      :disabled="acc.runtimeState === 'stopping' || togglingId === String(acc.id)"
+                      :loading="togglingId === String(acc.id)"
+                      @click.stop="toggleAccount(acc)"
+                    >
+                      <span class="mr-1" :class="isAccountActive(acc) ? 'i-carbon-stop-filled' : 'i-carbon-play-filled'" />
+                      <span class="whitespace-nowrap">{{ isAccountActive(acc) ? '停止' : '启动' }}</span>
+                    </BaseButton>
+                  </div>
+                </div>
+
+                <div class="mt-3 min-h-5 flex items-center gap-2 text-xs text-[var(--muted-text)] tabular-nums" role="status">
+                  <span v-if="runtimeState(acc).busy" class="i-carbon-circle-dash shrink-0 animate-spin" />
+                  <span v-else class="h-2 w-2 shrink-0 rounded-full" :class="[runtimeState(acc).color, runtimeState(acc).pulse ? 'animate-pulse' : '']" />
+                  <span class="min-w-0 break-words">{{ runtimeState(acc).text }}</span>
+                </div>
+
+                <p v-if="acc.platform === 'wx'" class="mt-3 break-words text-xs tabular-nums" :class="credentialStatus(acc).color">
+                  {{ credentialStatus(acc).text }}
+                </p>
+
+                <!-- PC 端弹性占位：让所有卡片底部按钮行落在同一水平线上；手机端单列不需要对齐。 -->
+                <div class="hidden sm:block sm:flex-1" aria-hidden="true" />
+
+                <div class="mt-3 flex items-center justify-between border-t border-[var(--surface-border)] pt-3 sm:mt-4 sm:pt-4">
+                  <div class="ml-auto flex flex-1 justify-end gap-1 sm:flex-initial sm:gap-2">
+                    <BaseButton
+                      :id="`harvest-link-button-${acc.id}`"
+                      variant="ghost"
+                      class="group relative min-h-[36px] min-w-[36px] !p-2"
+                      title="收获关联"
+                      aria-label="收获关联"
+                      :aria-expanded="harvestLinkAccountId === String(acc.id)"
+                      @click.stop="harvestLinkAccountId = harvestLinkAccountId === String(acc.id) ? '' : String(acc.id)"
+                    >
+                      <span class="i-carbon-link" />
+                      <span class="pointer-events-none absolute bottom-full left-1/2 z-20 mb-2 whitespace-nowrap rounded-md bg-[var(--scrim)] px-2 py-1 text-xs text-white opacity-0 shadow-lg transition-opacity duration-150 -translate-x-1/2 group-hover:opacity-100">收获关联</span>
+                    </BaseButton>
+                    <BaseButton
+                      variant="ghost"
+                      class="group relative min-h-[36px] min-w-[36px] !p-2"
+                      title="设置"
+                      aria-label="设置"
+                      @click.stop="emit('openSettings', acc)"
+                    >
+                      <span class="i-carbon-settings" />
+                      <span class="pointer-events-none absolute bottom-full left-1/2 z-20 mb-2 whitespace-nowrap rounded-md bg-[var(--scrim)] px-2 py-1 text-xs text-white opacity-0 shadow-lg transition-opacity duration-150 -translate-x-1/2 group-hover:opacity-100">设置</span>
+                    </BaseButton>
+                    <BaseButton
+                      variant="ghost"
+                      class="group relative min-h-[36px] min-w-[36px] !p-2"
+                      title="编辑"
+                      aria-label="编辑"
+                      @click.stop="openEditModal(acc)"
+                    >
+                      <span class="i-carbon-edit" />
+                      <span class="pointer-events-none absolute bottom-full left-1/2 z-20 mb-2 whitespace-nowrap rounded-md bg-[var(--scrim)] px-2 py-1 text-xs text-white opacity-0 shadow-lg transition-opacity duration-150 -translate-x-1/2 group-hover:opacity-100">编辑</span>
+                    </BaseButton>
+                    <BaseButton
+                      variant="ghost"
+                      class="group relative min-h-[36px] min-w-[36px] text-[var(--ui-danger)] !p-2 hover:text-[var(--ui-danger)]"
+                      title="删除"
+                      aria-label="删除"
+                      @click.stop="handleDelete(acc)"
+                    >
+                      <span class="i-carbon-trash-can" />
+                      <span class="pointer-events-none absolute bottom-full left-1/2 z-20 mb-2 whitespace-nowrap rounded-md bg-[var(--scrim)] px-2 py-1 text-xs text-white opacity-0 shadow-lg transition-opacity duration-150 -translate-x-1/2 group-hover:opacity-100">删除</span>
+                    </BaseButton>
+                  </div>
+                </div>
+
+                <HarvestLinkSettings
+                  v-if="harvestLinkAccountId === String(acc.id)"
+                  :account-id="String(acc.id)"
+                  :accounts="accounts"
+                  @open-account="openRelatedHarvestLink"
+                  @click.stop
+                />
               </div>
             </div>
           </div>
-          <div class="flex items-center justify-end gap-2 sm:flex-col sm:items-end">
-            <BaseButton
-              variant="secondary"
-              size="sm"
-              class="account-toggle border rounded-full shadow-sm transition-all duration-500 ease-in-out sm:min-w-20 active:scale-95"
-              :class="isAccountActive(acc) ? 'border-[color-mix(in_srgb,var(--ui-danger)_40%,transparent)] bg-[var(--ui-danger-soft)] text-[var(--ui-danger)] hover:bg-[var(--ui-danger-soft)] focus:ring-[color-mix(in_srgb,var(--ui-danger)_40%,transparent)] active:border-[color-mix(in_srgb,var(--ui-danger)_40%,transparent)]' : 'border-[color-mix(in_srgb,var(--ui-success)_40%,transparent)] bg-[var(--ui-success-soft)] text-[var(--ui-success)] hover:bg-[var(--ui-success-soft)] focus:ring-[color-mix(in_srgb,var(--ui-success)_40%,transparent)] active:border-[color-mix(in_srgb,var(--ui-success)_40%,transparent)]'"
-              :disabled="acc.runtimeState === 'stopping' || togglingId === String(acc.id)"
-              :loading="togglingId === String(acc.id)"
-              @click.stop="toggleAccount(acc)"
-            >
-              <span class="mr-1" :class="isAccountActive(acc) ? 'i-carbon-stop-filled' : 'i-carbon-play-filled'" />
-              <span class="whitespace-nowrap">{{ isAccountActive(acc) ? '停止' : '启动' }}</span>
-            </BaseButton>
-          </div>
-        </div>
-
-        <div class="mt-3 min-h-5 flex items-center gap-2 text-xs text-[var(--muted-text)] tabular-nums" role="status">
-          <span v-if="runtimeState(acc).busy" class="i-carbon-circle-dash shrink-0 animate-spin" />
-          <span v-else class="h-2 w-2 shrink-0 rounded-full" :class="[runtimeState(acc).color, runtimeState(acc).pulse ? 'animate-pulse' : '']" />
-          <span class="min-w-0 break-words">{{ runtimeState(acc).text }}</span>
-        </div>
-
-        <p v-if="acc.platform === 'wx'" class="mt-3 break-words text-xs tabular-nums" :class="credentialStatus(acc).color">
-          {{ credentialStatus(acc).text }}
-        </p>
-
-        <!-- PC 端弹性占位：让所有卡片底部按钮行落在同一水平线上；手机端单列不需要对齐。 -->
-        <div class="hidden sm:block sm:flex-1" aria-hidden="true" />
-
-        <div class="mt-3 flex items-center justify-between border-t border-[var(--surface-border)] pt-3 sm:mt-4 sm:pt-4">
-          <div class="ml-auto flex flex-1 justify-end gap-1 sm:flex-initial sm:gap-2">
-            <BaseButton
-              :id="`harvest-link-button-${acc.id}`"
-              variant="ghost"
-              class="group relative min-h-[36px] min-w-[36px] !p-2"
-              title="收获关联"
-              aria-label="收获关联"
-              :aria-expanded="harvestLinkAccountId === String(acc.id)"
-              @click.stop="harvestLinkAccountId = harvestLinkAccountId === String(acc.id) ? '' : String(acc.id)"
-            >
-              <span class="i-carbon-link" />
-              <span class="pointer-events-none absolute bottom-full left-1/2 z-20 mb-2 whitespace-nowrap rounded-md bg-[var(--scrim)] px-2 py-1 text-xs text-white opacity-0 shadow-lg transition-opacity duration-150 -translate-x-1/2 group-hover:opacity-100">收获关联</span>
-            </BaseButton>
-            <BaseButton
-              variant="ghost"
-              class="group relative min-h-[36px] min-w-[36px] !p-2"
-              title="设置"
-              aria-label="设置"
-              @click.stop="emit('openSettings', acc)"
-            >
-              <span class="i-carbon-settings" />
-              <span class="pointer-events-none absolute bottom-full left-1/2 z-20 mb-2 whitespace-nowrap rounded-md bg-[var(--scrim)] px-2 py-1 text-xs text-white opacity-0 shadow-lg transition-opacity duration-150 -translate-x-1/2 group-hover:opacity-100">设置</span>
-            </BaseButton>
-            <BaseButton
-              variant="ghost"
-              class="group relative min-h-[36px] min-w-[36px] !p-2"
-              title="编辑"
-              aria-label="编辑"
-              @click.stop="openEditModal(acc)"
-            >
-              <span class="i-carbon-edit" />
-              <span class="pointer-events-none absolute bottom-full left-1/2 z-20 mb-2 whitespace-nowrap rounded-md bg-[var(--scrim)] px-2 py-1 text-xs text-white opacity-0 shadow-lg transition-opacity duration-150 -translate-x-1/2 group-hover:opacity-100">编辑</span>
-            </BaseButton>
-            <BaseButton
-              variant="ghost"
-              class="group relative min-h-[36px] min-w-[36px] text-[var(--ui-danger)] !p-2 hover:text-[var(--ui-danger)]"
-              title="删除"
-              aria-label="删除"
-              @click.stop="handleDelete(acc)"
-            >
-              <span class="i-carbon-trash-can" />
-              <span class="pointer-events-none absolute bottom-full left-1/2 z-20 mb-2 whitespace-nowrap rounded-md bg-[var(--scrim)] px-2 py-1 text-xs text-white opacity-0 shadow-lg transition-opacity duration-150 -translate-x-1/2 group-hover:opacity-100">删除</span>
-            </BaseButton>
-          </div>
-        </div>
-
-        <HarvestLinkSettings
-          v-if="harvestLinkAccountId === String(acc.id)"
-          :account-id="String(acc.id)"
-          :accounts="accounts"
-          @open-account="openRelatedHarvestLink"
-          @click.stop
-        />
+        </section>
       </div>
-    </div>
+    </template>
 
     <AccountKeepAliveCard @notify="notify" />
 
@@ -469,6 +623,87 @@ async function refreshWxCredentials() {
 </template>
 
 <style scoped>
+.account-group {
+  overflow: hidden;
+  border: 1px solid var(--surface-border);
+  border-radius: 12px;
+  background: var(--surface-1);
+  box-shadow: var(--surface-shadow-soft);
+}
+
+.account-group-head {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  width: 100%;
+  padding: 12px 14px;
+  border: 0;
+  border-radius: 12px 12px 0 0;
+  background: transparent;
+  color: var(--theme-text);
+  text-align: left;
+  cursor: pointer;
+  transition: background 0.15s;
+}
+
+.account-group-head:hover {
+  background: color-mix(in srgb, var(--theme-primary) 6%, transparent);
+}
+
+.account-group-head:focus-visible {
+  outline: 2px solid var(--theme-primary);
+  outline-offset: -2px;
+}
+
+.account-group-badge {
+  flex: none;
+  color: var(--theme-primary);
+  font-size: 10px;
+  font-weight: 700;
+  letter-spacing: 0.04em;
+  line-height: 1;
+}
+
+.account-group-title {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  color: var(--theme-text);
+  font-size: 14px;
+  font-weight: 600;
+  line-height: 1.4;
+}
+
+.account-group-self {
+  flex: none;
+  padding: 1px 6px;
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--theme-primary) 12%, transparent);
+  color: var(--theme-primary);
+  font-size: 10px;
+  font-weight: 600;
+  line-height: 1.5;
+}
+
+.account-group-meta {
+  display: block;
+  margin-top: 2px;
+  color: var(--muted-text);
+  font-size: 11px;
+  line-height: 1.4;
+}
+
+.account-group-chevron {
+  flex: none;
+  color: var(--muted-text);
+  font-size: 16px;
+}
+
+.account-group-body {
+  padding: 0 12px 12px;
+}
+
 .account-toggle {
   flex-wrap: nowrap;
   white-space: nowrap;

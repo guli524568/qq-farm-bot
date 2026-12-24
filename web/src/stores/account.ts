@@ -6,9 +6,11 @@ import { createRequestGuard } from '@/utils/request-guard'
 
 export interface Account {
   id: string
+  ownerId?: string
   name: string
   nick?: string
   uin?: number | string
+  qq?: string
   avatar?: string
   platform?: string
   running?: boolean

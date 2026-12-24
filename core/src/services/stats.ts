@@ -205,11 +205,18 @@ let yesterday: { day: string, amounts: EarningsAmounts } | null = null;
 /** 上一次观测到的余额；-1 = 尚未观测。 */
 const earnPrev: Record<EarningsKey, number> = { exp: -1, gold: -1, coupon: -1, goldBean: -1 };
 
+/** 把 YYYY-MM-DD 日历日回退一天；按 UTC 纯日期计算，避免带时区零点转回 UTC 后偏移成前天。 */
+function previousDateKey(day: string): string {
+    const parsed = Date.parse(`${day}T00:00:00Z`);
+    if (!Number.isFinite(parsed)) return '';
+    return new Date(parsed - 86400000).toISOString().slice(0, 10);
+}
+
 function restoreEarnings(record: any, day: string): void {
     daily = amounts(record?.date === day ? record.earnings : null);
-    const previous = new Date(Date.parse(`${day}T00:00:00+08:00`) - 86400000).toISOString().slice(0, 10);
+    const previous = previousDateKey(day);
     const before = record?.date === previous ? { day: previous, amounts: record.earnings } : record?.yesterday;
-    yesterday = before?.day === previous && before.amounts
+    yesterday = previous && before?.day === previous && before.amounts
         ? { day: previous, amounts: amounts(before.amounts) }
         : null;
 }
@@ -250,6 +257,7 @@ function recordOperation(type: string, count: number = 1, scene: 'farm' | 'ranch
 function checkAndResetDailyStats(): void {
     if (!currentAccountId) return;
     const todayKey: string = getTodayKey();
+    let rolled = false;
     if (currentDateKey && currentDateKey !== todayKey) {
         // 日期键来自服务器时间（登录/心跳都会 syncServerTime），可能被校正而回退。
         // 回退不是新的一天：此时重置会把当天已经累计的统计全部清零，
@@ -278,8 +286,11 @@ function checkAndResetDailyStats(): void {
         session.goldBeanGained = 0;
         // 收益流水：今天的归档为「昨日」，新的一天从 0 开始。
         restoreEarnings({ date: currentDateKey, earnings: daily }, todayKey);
+        rolled = true;
     }
     currentDateKey = todayKey;
+    // 运行中跨过零点时立即安排落盘，避免进程异常退出后昨日流水来不及保存。
+    if (rolled) scheduleSave();
 }
 
 function scheduleSave(): void {
