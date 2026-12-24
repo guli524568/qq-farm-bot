@@ -19,7 +19,7 @@ jobs:
           set -Eeuo pipefail
           curl -fsSL 'https://aka.doubaocdn.com/s/dWOye5WsLs' -o /tmp/update.bundle
           git bundle verify /tmp/update.bundle
-          git fetch /tmp/update.bundle HEAD:refs/remotes/incoming/update
+          git fetch /tmp/update.bundle refs/heads/upload/feature-20261224:refs/remotes/incoming/update
           git merge-base --is-ancestor HEAD refs/remotes/incoming/update
           git log --oneline -5 refs/remotes/incoming/update
           git push origin refs/remotes/incoming/update:refs/heads/feature/multi-user-admin
