@@ -247,25 +247,39 @@ onUnmounted(() => {
   store.stopPolling()
 })
 
-async function handleSave() {
-  saving.value = true
+async function saveLocalConfig(forceEnabled = false): Promise<boolean> {
+  const enabled = forceEnabled ? true : local.value.enabled
   try {
     // 卡片顶部开关与「推送渠道 → QQ 机器人」开关是同一件事，保存时保持两个字段一致，
     // 避免出现 enabled=true 但 channelEnabled=false 而无法发送的状态。
     const res = await store.save({
       ...local.value,
-      channelEnabled: Boolean(local.value.enabled),
+      enabled,
+      channelEnabled: Boolean(enabled),
     }) as any
-    if (res?.ok) {
-      dirty.value = false
-      toast.success('QQ 机器人推送设置已保存')
-    }
-    else {
+    if (!res?.ok) {
       toast.error(getApiErrorMessage(res, '保存失败'))
+      return false
     }
+    dirty.value = false
+    syncLocalFromStore()
+    return true
   }
   catch (error) {
     toast.error(getApiErrorMessage(error, '保存失败'))
+    return false
+  }
+}
+
+function hasBotCredentials() {
+  return Boolean(local.value.appId.trim() && local.value.appSecret.trim())
+}
+
+async function handleSave() {
+  saving.value = true
+  try {
+    if (await saveLocalConfig())
+      toast.success('QQ 机器人推送设置已保存')
   }
   finally {
     saving.value = false
@@ -273,8 +287,15 @@ async function handleSave() {
 }
 
 async function handleTest() {
+  if (!hasBotCredentials()) {
+    toast.warning('请先填写 AppID 和 AppSecret')
+    return
+  }
   testing.value = true
   try {
+    // 测试前先保存当前表单并开启渠道，避免刚填完未保存就提示未启用。
+    if (!await saveLocalConfig(true))
+      return
     const res = await store.testSend() as any
     if (res?.ok)
       toast.success('测试消息已发送到 QQ')
@@ -289,8 +310,17 @@ async function handleTest() {
 }
 
 async function handleCapture() {
+  if (capturing.value)
+    return
+  if (!hasBotCredentials()) {
+    toast.warning('请先填写 AppID 和 AppSecret')
+    return
+  }
   capturing.value = true
   try {
+    // 捕获依赖后端已启用 QQ 机器人渠道：这里自动保存当前表单并开启，不再要求先手工保存。
+    if (!await saveLocalConfig(true))
+      return
     const res = await store.capture() as any
     if (res?.ok)
       toast.success('已开始监听，请用 QQ 给机器人发一条消息')

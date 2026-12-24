@@ -81,7 +81,7 @@ const qqBotItem = computed<ChannelListItem>(() => {
     statusText: active
       ? (configured ? '已启用' : '已开启 · 待配置')
       : (configured ? '已配置 · 未启用' : '未配置'),
-    statusClass: active ? 'on' : (configured ? 'off' : 'empty'),
+    statusClass: active && configured ? 'on' : (active || configured ? 'off' : 'empty'),
     special: 'qqbot',
   }
 })
@@ -232,11 +232,7 @@ function handleToggle(channel: string, enabled: boolean) {
 async function handleQqBotToggle(enabled: boolean) {
   if (qqBotBusy.value)
     return
-  if (enabled && !qqBotConfigured.value) {
-    openQqBotConfig()
-    toast.info('请先在 QQ 机器人推送卡片中完成配置后再启用')
-    return
-  }
+  const needsConfig = enabled && !qqBotConfigured.value
   qqBotBusy.value = true
   try {
     const data = await qqBotStore.save({
@@ -244,10 +240,18 @@ async function handleQqBotToggle(enabled: boolean) {
       enabled,
       channelEnabled: enabled,
     })
-    if (data?.ok)
-      toast.success(`${enabled ? '已启用' : '已停用'} QQ 机器人`)
-    else
+    if (data?.ok) {
+      if (needsConfig) {
+        openQqBotConfig()
+        toast.info('已开启 QQ 机器人渠道，请填写 AppID 和 AppSecret 后点击「从消息捕获」')
+      }
+      else {
+        toast.success(`${enabled ? '已启用' : '已停用'} QQ 机器人`)
+      }
+    }
+    else {
       toast.error(getApiErrorMessage(data, '保存失败'))
+    }
   }
   catch (error) {
     toast.error(getApiErrorMessage(error, '保存失败'))
