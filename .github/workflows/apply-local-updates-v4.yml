@@ -1,0 +1,27 @@
+name: apply-local-updates-v4
+on:
+  push:
+    branches:
+      - merge/upstream-20261224
+permissions:
+  contents: write
+jobs:
+  apply:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: feature/multi-user-admin
+          fetch-depth: 0
+          token: ${{ secrets.GITHUB_TOKEN }}
+      - name: Apply verified local commit
+        run: |
+          set -Eeuo pipefail
+          curl -fsSL 'https://aka.doubaocdn.com/s/5hp6OQSS4O' -o /tmp/update.bundle
+          git bundle verify /tmp/update.bundle
+          git fetch /tmp/update.bundle refs/heads/feature/multi-user-admin:refs/remotes/incoming/update
+          git merge-base --is-ancestor HEAD refs/remotes/incoming/update
+          test "$(git rev-parse refs/remotes/incoming/update)" = "cf737a7a357ba6bb27fa5ca049f5404b7421bdfa"
+          git log --oneline -3 refs/remotes/incoming/update
+          git push origin refs/remotes/incoming/update:refs/heads/feature/multi-user-admin
+          echo 'push complete'
