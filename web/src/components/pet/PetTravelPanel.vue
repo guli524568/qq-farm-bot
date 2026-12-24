@@ -43,6 +43,22 @@ defineExpose({ refresh, busy })
   overflow-y: auto;
   overscroll-behavior: contain;
 }
+/* 手机端 Pet.vue 不是定高容器，页面滚动统一交给外层 .farm-page-content。
+   这里若保留 overflow-y:auto + overscroll-behavior:contain，面板本身没有可滚高度，
+   却会吞掉触摸滑动，导致手指放在内容区时整页滑不动。 */
+@media (max-width: 1023px) {
+  .pet-travel-panel {
+    display: block;
+    min-height: auto;
+    flex: none;
+  }
+  .pet-travel-panel :deep(.travel) {
+    min-height: auto;
+    flex: none;
+    overflow: hidden;
+    overscroll-behavior: auto;
+  }
+}
 .pet-travel-empty {
   display: flex;
   min-height: 12rem;

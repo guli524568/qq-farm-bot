@@ -698,8 +698,22 @@ watch(
   font-size: 10.5px;
   letter-spacing: 0;
 }
-/* 移动端是抽屉模式：抽屉收起时这个折叠箭头只会从侧栏右侧探出，成了多余的悬浮小圆点，隐藏掉。 */
+/* 移动端是抽屉模式：收起时完全移出视口并取消可见性与命中，避免侧栏边缘/折叠箭头露在页面左侧。 */
 @media (max-width: 1023px) {
+  .farm-sidebar {
+    visibility: hidden;
+    pointer-events: none;
+    transform: translateX(calc(-100% - 16px));
+    transition:
+      transform 180ms ease,
+      visibility 0s linear 180ms;
+  }
+  .farm-sidebar.is-open {
+    visibility: visible;
+    pointer-events: auto;
+    transform: translateX(0);
+    transition: transform 180ms ease;
+  }
   .farm-nav-toggle {
     display: none;
   }

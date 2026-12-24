@@ -231,6 +231,15 @@ test('宠物旅行根容器沿用上游 li 布局，并在本地裁剪布局内�
   assert.match(travelView, /\.travel \{/)
 })
 
+test('宠物旅行在手机端交还滚动给外层页面，不能吞掉触摸滑动', () => {
+  const shell = read('../src/components/pet/PetTravelPanel.vue')
+  const mobile = shell.match(/@media \(max-width: 1023px\) \{[\s\S]*?\n\}/)?.[0]
+  assert.ok(mobile, '缺少手机端旅行面板规则')
+  assert.match(mobile, /\.pet-travel-panel \{[\s\S]*?display: block;[\s\S]*?flex: none;/)
+  assert.match(mobile, /\.pet-travel-panel :deep\(\.travel\) \{[\s\S]*?overflow: hidden;[\s\S]*?overscroll-behavior: auto;/)
+  assert.doesNotMatch(mobile, /overscroll-behavior: contain/)
+})
+
 test('川蜀纪行官方素材清单完整，110 张图片均为非空 PNG', () => {
   const manifestUrl = new URL('../public/activity-assets/chuanshu/manifest.json', import.meta.url)
   const manifest = JSON.parse(readFileSync(manifestUrl, 'utf8'))
