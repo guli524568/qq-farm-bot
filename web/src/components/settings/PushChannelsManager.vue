@@ -7,6 +7,7 @@ import api, { getApiErrorMessage } from '@/api'
 import BaseButton from '@/components/ui/BaseButton.vue'
 import BaseInput from '@/components/ui/BaseInput.vue'
 import BaseSwitch from '@/components/ui/BaseSwitch.vue'
+import { useQqBotPushStore } from '@/stores/qqBotPush'
 import {
   getPushChannelDocUrl,
   getPushChannelLabel,
@@ -22,6 +23,9 @@ interface ChannelListItem {
   label: string
   configured: boolean
   enabled: boolean
+  statusText: string
+  statusClass: 'on' | 'off' | 'empty'
+  special?: 'qqbot'
 }
 
 const props = defineProps<{
@@ -32,9 +36,12 @@ const props = defineProps<{
 
 const emit = defineEmits<{
   (e: 'saveChannel', change: PushChannelChange, onDone: (ok: boolean) => void): void
+  (e: 'configureQqBot'): void
 }>()
 
 const toast = useToastStore()
+const qqBotStore = useQqBotPushStore()
+const qqBotBusy = ref(false)
 
 const listOpen = ref(false)
 const searchQuery = ref('')
@@ -58,32 +65,77 @@ const configuredChannels = computed(() =>
   props.config.channels.filter(item => isPushChannelConfigured(item)),
 )
 
+const qqBotActive = computed(() => Boolean(qqBotStore.config.channelEnabled && qqBotStore.config.enabled))
+const qqBotConfigured = computed(() => Boolean(
+  qqBotStore.config.appId && qqBotStore.config.appSecret,
+))
+
+const qqBotItem = computed<ChannelListItem>(() => {
+  const active = qqBotActive.value
+  const configured = qqBotConfigured.value
+  return {
+    value: 'qqbot',
+    label: 'QQ 机器人',
+    configured,
+    enabled: active,
+    statusText: active
+      ? (configured ? '已启用' : '已开启 · 待配置')
+      : (configured ? '已配置 · 未启用' : '未配置'),
+    statusClass: active ? 'on' : (configured ? 'off' : 'empty'),
+    special: 'qqbot',
+  }
+})
+
+const summaryItems = computed<ChannelListItem[]>(() => {
+  const items: ChannelListItem[] = configuredChannels.value.map((item) => {
+    const configured = isPushChannelConfigured(item)
+    const enabled = configured && Boolean(item.enabled)
+    return {
+      value: item.channel,
+      label: getPushChannelLabel(item.channel),
+      configured,
+      enabled,
+      statusText: enabled ? '已启用' : '已配置 · 未启用',
+      statusClass: enabled ? 'on' : 'off',
+    }
+  })
+  if (qqBotConfigured.value || qqBotActive.value)
+    items.push(qqBotItem.value)
+  return items
+})
+
 const activeChannels = computed(() =>
-  configuredChannels.value.filter(item => item.enabled),
+  summaryItems.value.filter(item => item.enabled),
 )
 
 const summaryBadge = computed(() => {
   if (activeChannels.value.length > 0)
     return { text: `已启用 ${activeChannels.value.length} 个`, tone: 'active' as const }
-  if (configuredChannels.value.length > 0)
-    return { text: `已配置 ${configuredChannels.value.length} 个（未启用）`, tone: 'idle' as const }
+  if (summaryItems.value.length > 0)
+    return { text: `已配置 ${summaryItems.value.length} 个（未启用）`, tone: 'idle' as const }
   return { text: '未配置', tone: 'empty' as const }
 })
 
 const sortedChannelItems = computed<ChannelListItem[]>(() => {
-  const kw = searchQuery.value.trim().toLowerCase()
+  const kw = searchQuery.value.trim().toLowerCase().replace(/\s+/g, '')
+  const matches = (text: string) => !kw || text.toLowerCase().includes(kw) || text.toLowerCase().replace(/\s+/g, '').includes(kw)
   const list = PUSH_CHANNEL_OPTIONS
-    .filter(opt => !kw || opt.label.toLowerCase().includes(kw) || opt.value.toLowerCase().includes(kw))
+    .filter(opt => matches(opt.label) || matches(opt.value))
     .map((opt) => {
       const saved = channelMap.value.get(opt.value) || null
       const configured = saved ? isPushChannelConfigured(saved) : false
+      const enabled = configured && Boolean(saved?.enabled)
       return {
         value: opt.value,
         label: opt.label,
         configured,
-        enabled: configured && Boolean(saved?.enabled),
+        enabled,
+        statusText: enabled ? '已启用' : configured ? '已配置 · 未启用' : '未配置',
+        statusClass: enabled ? 'on' as const : configured ? 'off' as const : 'empty' as const,
       }
     })
+  if (matches('qq 机器人') || matches('qqbot'))
+    list.push(qqBotItem.value)
 
   return list.sort((a, b) => {
     const rank = (x: ChannelListItem) => (x.enabled ? 0 : x.configured ? 1 : 2)
@@ -140,9 +192,20 @@ const modalBusy = computed(() => Boolean(props.saving) || channelTesting.value)
 function openListModal() {
   searchQuery.value = ''
   listOpen.value = true
+  qqBotStore.ensureLoaded().catch(() => {})
+}
+
+function openQqBotConfig() {
+  listOpen.value = false
+  editingChannel.value = null
+  emit('configureQqBot')
 }
 
 function openChannelEditor(channelValue: string, hint?: string) {
+  if (channelValue === 'qqbot') {
+    openQqBotConfig()
+    return
+  }
   const existing = channelMap.value.get(channelValue)
   editingChannel.value = channelValue
   draftEndpoint.value = existing?.endpoint || ''
@@ -166,7 +229,48 @@ function handleToggle(channel: string, enabled: boolean) {
   })
 }
 
+async function handleQqBotToggle(enabled: boolean) {
+  if (qqBotBusy.value)
+    return
+  if (enabled && !qqBotConfigured.value) {
+    openQqBotConfig()
+    toast.info('请先在 QQ 机器人推送卡片中完成配置后再启用')
+    return
+  }
+  qqBotBusy.value = true
+  try {
+    const data = await qqBotStore.save({
+      ...qqBotStore.config,
+      enabled,
+      channelEnabled: enabled,
+    })
+    if (data?.ok)
+      toast.success(`${enabled ? '已启用' : '已停用'} QQ 机器人`)
+    else
+      toast.error(getApiErrorMessage(data, '保存失败'))
+  }
+  catch (error) {
+    toast.error(getApiErrorMessage(error, '保存失败'))
+  }
+  finally {
+    qqBotBusy.value = false
+  }
+}
+
+function handleItemToggle(item: ChannelListItem, enabled: boolean) {
+  if (item.special === 'qqbot') {
+    void handleQqBotToggle(enabled)
+    return
+  }
+  handleToggle(item.value, enabled)
+}
+
 function handleDisabledSwitchTap(item: ChannelListItem) {
+  if (item.special === 'qqbot') {
+    if (!props.saving)
+      openQqBotConfig()
+    return
+  }
   if (item.configured || props.saving)
     return
   openChannelEditor(item.value, '请先完成配置后再启用')
@@ -306,39 +410,39 @@ function handleClearChannel() {
       </BaseButton>
     </div>
 
-    <div v-if="configuredChannels.length > 0" class="push-channel-summary-list">
+    <div v-if="summaryItems.length > 0" class="push-channel-summary-list">
       <div
-        v-for="item in configuredChannels"
-        :key="item.channel"
+        v-for="item in summaryItems"
+        :key="item.value"
         class="push-channel-row"
       >
         <button
           type="button"
           class="push-channel-row__main"
-          @click="openChannelEditor(item.channel)"
+          @click="openChannelEditor(item.value)"
         >
-          <span class="push-channel-row__name">{{ getPushChannelLabel(item.channel) }}</span>
+          <span class="push-channel-row__name">{{ item.label }}</span>
           <span
             class="push-channel-row__state"
-            :class="item.enabled ? 'push-channel-row__state--on' : 'push-channel-row__state--off'"
+            :class="`push-channel-row__state--${item.statusClass}`"
           >
-            {{ item.enabled ? '已启用' : '已配置 · 未启用' }}
+            {{ item.statusText }}
           </span>
         </button>
         <div class="flex shrink-0 items-center gap-2">
           <button
             type="button"
             class="push-channel-edit-btn"
-            @click="openChannelEditor(item.channel)"
+            @click="openChannelEditor(item.value)"
           >
             配置
           </button>
           <BaseSwitch
             v-if="supportsChannels"
-            :aria-label="`启用 ${getPushChannelLabel(item.channel)}`"
+            :aria-label="`启用 ${item.label}`"
             :model-value="item.enabled"
-            :disabled="saving"
-            @update:model-value="val => handleToggle(item.channel, Boolean(val))"
+            :disabled="saving || (item.special === 'qqbot' && qqBotBusy)"
+            @update:model-value="val => handleItemToggle(item, Boolean(val))"
           />
         </div>
       </div>
@@ -393,13 +497,9 @@ function handleClearChannel() {
               <span class="push-channel-row__name">{{ item.label }}</span>
               <span
                 class="push-channel-row__state"
-                :class="item.enabled
-                  ? 'push-channel-row__state--on'
-                  : item.configured
-                    ? 'push-channel-row__state--off'
-                    : 'push-channel-row__state--empty'"
+                :class="`push-channel-row__state--${item.statusClass}`"
               >
-                {{ item.enabled ? '已启用' : item.configured ? '已配置 · 未启用' : '未配置' }}
+                {{ item.statusText }}
               </span>
             </button>
 
@@ -407,13 +507,15 @@ function handleClearChannel() {
               <div
                 v-if="supportsChannels"
                 class="inline-flex items-center"
-                @click="!item.configured && handleDisabledSwitchTap(item)"
+                @click="item.special !== 'qqbot' && !item.configured && handleDisabledSwitchTap(item)"
               >
                 <BaseSwitch
                   :model-value="item.enabled"
-                  :disabled="!item.configured || saving"
+                  :disabled="item.special === 'qqbot'
+                    ? (qqBotBusy || saving)
+                    : (!item.configured || saving)"
                   :aria-label="`启用 ${item.label}`"
-                  @update:model-value="val => handleToggle(item.value, Boolean(val))"
+                  @update:model-value="val => handleItemToggle(item, Boolean(val))"
                 />
               </div>
             </div>

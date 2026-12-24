@@ -222,6 +222,11 @@ onMounted(async () => {
   // 必须等 fetch 完成后再用 store.config 初始化 local，
   // 否则会用默认空值覆盖后端已保存的 AppSecret/openid。
   await Promise.all([store.fetch().catch(() => {}), accountStore.fetchAccounts().catch(() => {})])
+  // 旧版本里「推送渠道」没有 QQ 机器人入口，已开启过机器人的配置 channelEnabled 仍是 false。
+  // 这里自动补齐渠道总开关，避免旧配置升级后测试/捕获继续报“请先在推送渠道里启用”。
+  if (store.config.enabled && !store.config.channelEnabled) {
+    await store.save({ ...store.config, channelEnabled: true }).catch(() => {})
+  }
   syncLocalFromStore()
   store.startPolling()
 })
@@ -245,7 +250,12 @@ onUnmounted(() => {
 async function handleSave() {
   saving.value = true
   try {
-    const res = await store.save(local.value) as any
+    // 卡片顶部开关与「推送渠道 → QQ 机器人」开关是同一件事，保存时保持两个字段一致，
+    // 避免出现 enabled=true 但 channelEnabled=false 而无法发送的状态。
+    const res = await store.save({
+      ...local.value,
+      channelEnabled: Boolean(local.value.enabled),
+    }) as any
     if (res?.ok) {
       dirty.value = false
       toast.success('QQ 机器人推送设置已保存')

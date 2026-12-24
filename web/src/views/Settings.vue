@@ -62,6 +62,7 @@ const queryTab = String(route.query.tab || '')
 const initialTab = normalizeTab(queryTab) || normalizeTab(storedTab) || 'account'
 const activeTab = ref<SettingsTab>(initialTab)
 const tabsNav = ref<HTMLElement | null>(null)
+const qqBotAnchor = ref<HTMLElement | null>(null)
 
 watch(activeTab, (newTab) => {
   localStorage.setItem('settings-active-tab', newTab)
@@ -95,6 +96,12 @@ async function scrollActiveTabIntoView() {
   await nextTick()
   const button = tabsNav.value?.querySelector<HTMLElement>(`[data-settings-tab="${activeTab.value}"]`)
   button?.scrollIntoView({ behavior: 'smooth', block: 'nearest', inline: 'center' })
+}
+
+function scrollToQqBotCard() {
+  nextTick(() => {
+    qqBotAnchor.value?.scrollIntoView({ behavior: 'smooth', block: 'start' })
+  })
 }
 
 const modalVisible = ref(false)
@@ -1046,13 +1053,16 @@ async function handleResetSystemConfig() {
               :saving="offlineSaving || settingStore.supportsPushChannels === null"
               :supports-channels="settingStore.supportsPushChannels !== false"
               @save-channel="handleSaveChannel"
+              @configure-qq-bot="scrollToQqBotCard"
             />
 
             <!-- 发件箱是全局的：所有「邮箱」推送渠道共用这一份 SMTP 配置。 -->
             <SmtpSettings class="mt-4" />
 
             <!-- QQ 机器人推送：与邮件/钉钉等渠道并列，独立开关、独立绑定。 -->
-            <QQBotPushSettings class="mt-4" />
+            <div ref="qqBotAnchor" class="scroll-mt-4">
+              <QQBotPushSettings class="mt-4" />
+            </div>
 
             <fieldset class="mt-4">
               <legend class="mb-2 text-sm text-[var(--theme-text)] font-medium">
