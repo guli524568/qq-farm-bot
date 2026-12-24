@@ -123,6 +123,8 @@ const MIGRATED = [
   ['friend_golden_bug', '放黄金虫', BIND('friend_golden_bug')],
   ['friend_help_exp_limit', '经验满只帮护主犬', BIND('friend_help_exp_limit')],
   ['friend_steal', '自动偷菜', BIND('friend_steal')],
+  ['friend_steal_only_mutant', '只偷取变异作物', BIND('friend_steal_only_mutant')],
+  ['friend_steal_only_golden', '只偷取黄金作物', BIND('friend_steal_only_golden')],
   ['friend_help_protect_dog_ignore_exp_limit', '护主犬经验满仍帮忙', BIND('friend_help_protect_dog_ignore_exp_limit')],
   ['mystery_shop_auto_buy', '神秘商人自动购买总开关', BIND('mystery_shop_auto_buy')],
   ['skip_auto_social_cleanup', '巡田时保留农场放置道具', BIND('skip_auto_social_cleanup')],

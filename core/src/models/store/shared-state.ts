@@ -189,6 +189,8 @@ const DEFAULT_ACCOUNT_CONFIG: AccountConfig = {
         friend_auto_accept: true,
         friend_help_exp_limit: true,
         friend_steal: true,
+        friend_steal_only_mutant: false,
+        friend_steal_only_golden: false,
         friend_help: true,
         friend_bad: true,
         friend_help_protect_dog_ignore_exp_limit: true,

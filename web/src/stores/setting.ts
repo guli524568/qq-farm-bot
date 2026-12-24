@@ -78,6 +78,8 @@ export interface AutomationConfig {
   illustrated_auto_buy_missing_seeds?: boolean
   illustrated_buy_skip_bag?: boolean
   friend_steal?: boolean
+  friend_steal_only_mutant?: boolean
+  friend_steal_only_golden?: boolean
   friend_help?: boolean
   friend_bad?: boolean
   friend_help_exp_limit?: boolean

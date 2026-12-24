@@ -21,6 +21,7 @@ const {
     buildLandMap,
     buildLandDetail,
     getPlantStatusFlags,
+    getPlantMutantConfigIds,
     isOccupiedSlaveLand,
 } = require('../farm');
 const { getCareerInfoOrNull } = require('../career');
@@ -261,6 +262,62 @@ export function inFarmQuietHours(now?: Date): boolean {
 
 // ============ 好友土地分析 ============
 
+export interface StealTypeFilter {
+    /** 只偷变异作物（非黄金变异，如冰冻、闪电等）。 */
+    onlyMutant?: boolean;
+    /** 只偷黄金作物（变异配置 5 或黄金变体名称）。 */
+    onlyGolden?: boolean;
+}
+
+export interface PlantStealTypeInfo {
+    mutantConfigIds: number[];
+    /** 是否带有非黄金变异（纯黄金作物不视为该项）。 */
+    isMutant: boolean;
+    /** 是否为黄金作物。 */
+    isGolden: boolean;
+}
+
+const GOLDEN_MUTANT_CONFIG_ID = 5;
+
+export function getPlantStealTypeInfo(plant: any, currentPhase: any = null): PlantStealTypeInfo {
+    // getPlantMutantConfigIds 返回的是字符串 ID（normalizePositiveId），这里必须显式转成 number，
+    // 否则 includes(5) / !== 5 会因为字符串和数字严格比较而全部失配。
+    const rawIds: any = getPlantMutantConfigIds(plant, currentPhase);
+    const mutantConfigIds: number[] = [...new Set<number>(
+        (Array.isArray(rawIds) ? rawIds : [])
+            .map((id: any) => Number(id))
+            .filter((id: number) => Number.isFinite(id) && id > 0),
+    )];
+    const plantNames: string[] = [
+        String(plant && plant.name || '').trim(),
+        String(getPlantName(toNum(plant && plant.id)) || '').trim(),
+    ].filter(Boolean);
+    const isGolden: boolean = mutantConfigIds.includes(GOLDEN_MUTANT_CONFIG_ID)
+        || plantNames.some((name: string) => /^黄金[·.]/.test(name));
+    return {
+        mutantConfigIds,
+        // 黄金是独立的一类筛选；「变异作物」这里指除黄金以外的变异，便于两项筛选任意组合。
+        isMutant: mutantConfigIds.some((id: number) => id !== GOLDEN_MUTANT_CONFIG_ID),
+        isGolden,
+    };
+}
+
+export function matchesStealTypeFilter(info: PlantStealTypeInfo, filter?: StealTypeFilter | null): boolean {
+    const onlyMutant: boolean = !!filter?.onlyMutant;
+    const onlyGolden: boolean = !!filter?.onlyGolden;
+    // 两个筛选都没开 = 偷取全部作物（兼容旧配置）。
+    if (!onlyMutant && !onlyGolden) return true;
+    // 两个筛选同时开启时取并集：变异作物或黄金作物都偷。
+    return (onlyMutant && info.isMutant) || (onlyGolden && info.isGolden);
+}
+
+function getConfiguredStealTypeFilter(): StealTypeFilter {
+    return {
+        onlyMutant: !!isAutomationOn('friend_steal_only_mutant'),
+        onlyGolden: !!isAutomationOn('friend_steal_only_golden'),
+    };
+}
+
 interface AnalyzeResult {
     stealable: number[];
     stealableInfo: any[];
@@ -274,6 +331,7 @@ interface AnalyzeResult {
 
 interface AnalyzeOptions {
     plantBlacklist?: number[] | null;
+    stealTypeFilter?: StealTypeFilter | null;
 }
 
 export function analyzeFriendLands(lands: any[], myGid: number, friendName: string = '', options: AnalyzeOptions = {}): AnalyzeResult {
@@ -323,6 +381,13 @@ export function analyzeFriendLands(lands: any[], myGid: number, friendName: stri
                     //     module: 'friend', event: '蔬菜黑名单跳过', friendName, landId: id, plantId, seedId, plantName
                     // });
                     continue;
+                }
+                // 偷菜类型过滤：只偷全部 / 变异 / 黄金，可按组合筛选。
+                if (options.stealTypeFilter) {
+                    const stealTypeInfo = getPlantStealTypeInfo(plant, currentPhase);
+                    if (!matchesStealTypeFilter(stealTypeInfo, options.stealTypeFilter)) {
+                        continue;
+                    }
                 }
                 result.stealable.push(id);
                 result.stealableInfo.push({ landId: id, plantId, name: plantName });
@@ -677,7 +742,10 @@ export async function doFriendOperation(friendGid: any, opType: string, propagat
         const lands: any[] = enterReply.lands || [];
         const state: any = getUserState();
         const plantBlacklist: number[] = getPlantBlacklist(state.accountId);
-        const status: AnalyzeResult = analyzeFriendLands(lands, state.gid, '', { plantBlacklist });
+        const status: AnalyzeResult = analyzeFriendLands(lands, state.gid, '', {
+            plantBlacklist,
+            stealTypeFilter: getConfiguredStealTypeFilter(),
+        });
         let count: number = 0;
 
         if (opType === 'steal') {
@@ -843,6 +911,8 @@ export async function visitFriend(
 
     const stealEnabled: boolean = allowSteal;
     const badEnabled: boolean = allowBad;
+    // 偷菜类型筛选只决定「偷哪些」，不影响「是否偷」；allowSteal 仍只由调度层决定。
+    const stealTypeFilter: StealTypeFilter = getConfiguredStealTypeFilter();
     // 经验上限 / 护主犬放行是调用方没算过的额外条件，仍由被调方判断。
     const stopWhenExpLimit: boolean = !!isAutomationOn('friend_help_exp_limit') && !ignoreExpLimit;
     if (!stopWhenExpLimit) schedulerRef().setCanGetHelpExp(true);
@@ -907,7 +977,10 @@ export async function visitFriend(
         }
 
         const plantBlacklist: number[] = getPlantBlacklist(accountId);
-        const status: AnalyzeResult = analyzeFriendLands(lands, myGid, name, { plantBlacklist });
+        const status: AnalyzeResult = analyzeFriendLands(lands, myGid, name, {
+            plantBlacklist,
+            stealTypeFilter,
+        });
 
         // 成熟计划精确校准：地块 phases 里的成熟墙钟比摘要 ripe_time_sec 准，覆盖写入（老版本逻辑移植）。
         observeFriendLands(gid, lands, { name });

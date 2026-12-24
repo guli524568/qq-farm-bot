@@ -60,6 +60,10 @@ export interface AutomationConfig extends RanchAutomationConfig {
   friend_auto_accept: boolean;
   friend_help_exp_limit: boolean;
   friend_steal: boolean;
+  /** 偷菜类型筛选：只偷非黄金变异作物（冰冻/闪电等）；默认 false 表示不限制。 */
+  friend_steal_only_mutant: boolean;
+  /** 偷菜类型筛选：只偷黄金作物；可与 friend_steal_only_mutant 同时开启。 */
+  friend_steal_only_golden: boolean;
   friend_help: boolean;
   friend_bad: boolean;
   friend_help_protect_dog_ignore_exp_limit: boolean;

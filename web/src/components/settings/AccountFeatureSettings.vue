@@ -299,7 +299,7 @@ const moduleInfo: Record<ModuleKey, { title: string, description: string, icon: 
   planting: { title: '种植与收获', description: '选种、收获、出售和巡田节奏', icon: 'i-carbon-sprout', image: '/game-config/module_icons/planting.png', tone: 'emerald' },
   fertilizer: { title: '土地与施肥', description: '土地升级、施肥和化肥补充', icon: 'i-carbon-soil-moisture', image: '/game-config/module_icons/fertilizer.png', tone: 'amber' },
   friends: { title: '好友', description: '帮助、捣乱和好友申请', icon: 'i-carbon-user-multiple', image: '/game-config/module_icons/friends-friendship.png', tone: 'sky' },
-  steal: { title: '偷菜', description: '巡查频率和操作延迟', icon: 'i-carbon-crop-health', image: '/game-config/module_icons/steal.png', tone: 'lime' },
+  steal: { title: '偷菜', description: '偷菜类型和自动巡查节奏', icon: 'i-carbon-crop-health', image: '/game-config/module_icons/steal.png', tone: 'lime' },
   merchant: { title: '神秘商人', description: '商品购买和货币范围', icon: 'i-carbon-store', image: '/game-config/module_icons/merchant.png', tone: 'orange' },
   daily: { title: '日常', description: '农场任务、邮件、宠物喂食、旅行与图鉴', icon: 'i-carbon-task', image: '/game-config/module_icons/activity-task.png', tone: 'violet' },
   ranch_husbandry: { title: '养殖与收获', description: '入栏、催产、收获、清理与出售', icon: 'i-carbon-sprout', image: '/game-config/module_icons/planting.png', tone: 'emerald' },
@@ -325,6 +325,27 @@ const RANCH_MODULE_SWITCHES: Record<string, string[]> = {
 }
 
 const activeInfo = computed(() => activeModule.value ? moduleInfo[activeModule.value] : null)
+
+/** 「偷取全部作物」是可写的反向开关：开启时清空两种筛选；筛选全关时自动回到全部作物。 */
+const stealAllCrops = computed({
+  get: () => !automation.value.automation.friend_steal_only_mutant && !automation.value.automation.friend_steal_only_golden,
+  set: (value: boolean) => {
+    if (!value)
+      return
+    automation.value.automation.friend_steal_only_mutant = false
+    automation.value.automation.friend_steal_only_golden = false
+  },
+})
+const stealTypeLabel = computed(() => {
+  const config = automation.value.automation
+  if (config.friend_steal_only_mutant && config.friend_steal_only_golden)
+    return '变异+黄金作物'
+  if (config.friend_steal_only_mutant)
+    return '只偷变异作物'
+  if (config.friend_steal_only_golden)
+    return '只偷黄金作物'
+  return '全部作物'
+})
 
 /** 配置弹窗里当前牧场模块要显示的开关（按 RANCH_MODULE_SWITCHES 的顺序）。 */
 const activeRanchSwitches = computed(() => {
@@ -458,6 +479,7 @@ function summaryTags(key: ModuleKey) {
   if (key === 'steal') {
     return [
       automation.value.automation.friend_steal ? '偷菜开启' : '偷菜关闭',
+      stealTypeLabel.value,
       '巡查节奏自动跟随好友作物成熟时间',
     ]
   }
@@ -1019,6 +1041,24 @@ function cancel() {
               </section>
             </div>
             <div v-else-if="activeModule === 'steal'" class="space-y-5">
+              <section class="border border-[var(--surface-border)] rounded-lg p-4 space-y-3">
+                <div>
+                  <div class="text-sm text-[var(--theme-text)] font-medium">
+                    偷菜类型
+                  </div>
+                  <p class="mt-1 text-xs text-[var(--muted-text)]">
+                    默认偷取全部作物；勾选「只偷取变异作物」或「只偷取黄金作物」后只偷对应类型，两项可以同时开启。
+                  </p>
+                </div>
+                <div class="grid gap-3 sm:grid-cols-3">
+                  <BaseSwitch v-model="stealAllCrops" label="偷取全部作物" />
+                  <BaseSwitch v-model="automation.automation.friend_steal_only_mutant" label="只偷取变异作物" />
+                  <BaseSwitch v-model="automation.automation.friend_steal_only_golden" label="只偷取黄金作物" />
+                </div>
+                <p class="text-xs text-[var(--muted-text)]">
+                  「变异作物」指带有冰冻、闪电等非黄金变异的作物；黄金作物单独识别。两项都关闭时自动恢复为偷取全部作物。
+                </p>
+              </section>
               <section class="border border-[var(--surface-border)] rounded-lg bg-[color-mix(in_srgb,var(--surface-2)_70%,transparent)] p-4 space-y-2">
                 <div class="text-sm text-[var(--theme-text)] font-medium">
                   巡查节奏说明
