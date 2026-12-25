@@ -17,16 +17,37 @@ let lastFailureLogAt = 0;
 function decodeActivityWindows(reply: any): ReadonlyMap<string, ActivityWindow> {
     const rows: any[] = Array.isArray(reply?.activity_windows) ? reply.activity_windows : [];
     const windows = new Map<string, ActivityWindow>();
-    for (const row of rows) {
-        const id = String(toNum(row?.id) || '').trim();
-        if (!id) continue;
+    const addWindow = (idValue: any, nameValue: any, beginValue: any, endValue: any) => {
+        const id = String(toNum(idValue) || '').trim();
+        if (!id || windows.has(id)) return;
         windows.set(id, {
             id,
-            name: String(row?.name || ''),
-            beginTime: toNum(row?.begin_time),
-            endTime: toNum(row?.end_time),
+            name: String(nameValue || ''),
+            beginTime: toNum(beginValue),
+            endTime: toNum(endValue),
         });
+    };
+    for (const row of rows) {
+        addWindow(row?.id, row?.name, row?.begin_time, row?.end_time);
     }
+    // 新版活动（例如雪乡围炉）可能只出现在 activities 活动组里，没有同步进
+    // activity_windows 时间表。目录卡片和历史只读活动中心都依赖这份窗口表，
+    // 因此把 activity_windows 缺失的活动组及子活动按时间补进来；已有时间窗口
+    // 的 ID 仍以官方 activity_windows 为准，不覆盖原值。
+    const visitActivity = (entry: any) => {
+        if (!entry || typeof entry !== 'object') return;
+        const activity = entry.activity || {};
+        addWindow(
+            activity.activity_id,
+            activity.name,
+            activity.begin_time,
+            activity.end_time,
+        );
+        const children = Array.isArray(entry.children) ? entry.children : [];
+        for (const child of children) visitActivity(child);
+    };
+    const activities = Array.isArray(reply?.activities) ? reply.activities : [];
+    for (const entry of activities) visitActivity(entry);
     return windows;
 }
 

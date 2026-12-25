@@ -100,11 +100,22 @@ function createAnnouncement(input: any = {}): any {
     return { ok: true, data: record };
 }
 
+function deleteAnnouncement(idInput: any): any {
+    const id = String(idInput || '').trim();
+    if (!id) return { ok: false, status: 400, error: '缺少公告 ID' };
+    const existing = readAnnouncements();
+    const target = existing.find(item => item.id === id);
+    if (!target) return { ok: false, status: 404, error: '公告不存在或已被删除' };
+    writeAnnouncements(existing.filter(item => item.id !== id));
+    return { ok: true, data: { id, deleted: true } };
+}
+
 module.exports = {
     MAX_TITLE_LENGTH,
     MAX_CONTENT_LENGTH,
     MAX_HISTORY,
     getAnnouncements,
     createAnnouncement,
+    deleteAnnouncement,
     normalizeAnnouncements,
 };

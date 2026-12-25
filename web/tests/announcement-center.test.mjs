@@ -18,14 +18,32 @@ test('右上角头像旁挂载公告按钮（桌面端与移动端）', () => {
   assert.match(center, /i-carbon-notification/)
 })
 
-test('公告弹窗展示历史公告，仅管理员看到并调用发布入口', () => {
+test('公告弹窗展示历史公告，仅管理员看到并调用发布与删除入口', () => {
   assert.match(center, /const isAdmin = computed\(\(\) => userStore\.isAdmin\)/)
   assert.match(center, /<section v-else class="announcement-composer" aria-label="发布公告">/)
-  assert.match(center, /历史公告记录 · 仅管理员可以发布公告/, '非管理员明确提示只读')
+  assert.match(center, /历史公告记录 · 仅管理员可以发布和删除公告/, '非管理员明确提示只读')
   assert.match(center, /aria-label="历史公告记录"/)
   assert.match(center, /v-for="\(item, index\) in announcementStore\.announcements"/)
   assert.match(center, /store\.publishAnnouncement|announcementStore\.publishAnnouncement/)
   assert.match(center, /:loading="publishing"/)
+})
+
+test('管理员可删除历史公告：二次确认、删除中禁用关闭并调用删除接口', () => {
+  assert.match(store, /async function deleteAnnouncement\(id: string\)/)
+  assert.match(store, /api\.delete\(`\/api\/announcements\/\$\{encodeURIComponent\(targetId\)\}`/)
+  assert.match(store, /announcements\.value = announcements\.value\.filter\(item => item\.id !== targetId\)/)
+  assert.match(store, /deleteAnnouncement,/)
+  assert.match(center, /const pendingDeleteId = ref\(''\)/)
+  assert.match(center, /const deletingId = ref\(''\)/)
+  assert.match(center, /function askDeleteAnnouncement\(id: string\)/)
+  assert.match(center, /function cancelDeleteAnnouncement\(\)/)
+  assert.match(center, /async function deleteAnnouncement\(item: Announcement\)/)
+  assert.match(center, /announcementStore\.deleteAnnouncement\(item\.id\)/)
+  assert.match(center, /<div v-if="isAdmin" class="announcement-item-actions">/)
+  assert.match(center, /:aria-label="`删除公告：\$\{item\.title\}`"/)
+  assert.match(center, /pendingDeleteId === item\.id/)
+  assert.match(center, /@click="cancelDeleteAnnouncement"/)
+  assert.match(center, /@click="deleteAnnouncement\(item\)"/)
 })
 
 test('公告 store 走真实接口并区分最新公告未读状态', () => {
@@ -95,4 +113,17 @@ test('右上角优先显示管理员登录账号：头像与下拉顶部均展�
   assert.match(topMenu, /管理员：\$\{loginAccountName\.value\}/)
   // 保留原有账号菜单交互与测试依赖的无障碍标签
   assert.match(topMenu, /aria-label="选择和管理账号"/)
+})
+
+test('管理员账号下拉优先显示管理员自己的游戏账号，其他用户账号排在其后', () => {
+  assert.match(topMenu, /const menuAccounts = computed\(\(\) => \{/)
+  assert.match(topMenu, /const adminIds = new Set\(\['admin'\]\)/)
+  assert.match(topMenu, /const selfId = cleanText\(userStore\.userInfo\?\.id\)/)
+  assert.match(topMenu, /const owner = cleanText\(acc\.ownerId\)/)
+  assert.match(topMenu, /own\.push\(acc\)/, '管理员自己的账号进入优先组')
+  assert.match(topMenu, /others\.push\(acc\)/, '其他用户账号进入后置组')
+  assert.match(topMenu, /return \[\.\.\.own, \.\.\.others\]/, '优先组必须排在其他用户账号前')
+  assert.match(topMenu, /v-for="\(acc, index\) in menuAccounts"/, '下拉列表模板必须渲染排序后的 menuAccounts')
+  assert.match(topMenu, /v-if="menuAccounts\.length > 0"/)
+  assert.doesNotMatch(topMenu, /v-for="\(acc, index\) in accounts"/, '不能直接渲染未排序的 accounts')
 })

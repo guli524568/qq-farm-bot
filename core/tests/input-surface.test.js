@@ -85,6 +85,17 @@ const INPUT_SURFACE = [
     ['announcement-routes.ts', 'content', 'body', 'text', 'service', ['src/models/store/announcements.ts', 'MAX_CONTENT_LENGTH']],
     ['announcement-routes.ts', 'title', 'body', 'text', 'service', ['src/models/store/announcements.ts', 'MAX_TITLE_LENGTH']],
     ['announcement-routes.ts', 'loginPopup', 'body', 'bool', 'route'],
+    // 删除历史公告：路径参数是公告记录 id（ann_ 开头），不是数值；空值/不存在由存储层返回 400 / 404。
+    ['announcement-routes.ts', 'id', 'params', 'text', 'route'],
+    // 管理员用户管理：用户 id 是文本标识符；deleteAccounts 只是严格布尔开关。
+    ['admin-user-routes.ts', 'id', 'params', 'text', 'route'],
+    ['admin-user-routes.ts', 'deleteAccounts', 'query', 'bool', 'route'],
+    ['admin-user-routes.ts', 'deleteAccounts', 'body', 'bool', 'route'],
+    // 活动详情：groupId 交给服务层 positiveDecimal 校验；scene 只归一成 1/2 两个场景。
+    ['activity-center/overview-routes.ts', 'groupId', 'query', 'text', 'service', ['src/services/activity-center.ts', "positiveDecimal(String(groupIdInput || '').trim(), 'ACTIVITY_INVALID_ID'"]],
+    ['activity-center/overview-routes.ts', 'group_id', 'query', 'text', 'service', ['src/services/activity-center.ts', "positiveDecimal(String(groupIdInput || '').trim(), 'ACTIVITY_INVALID_ID'"]],
+    ['activity-center/overview-routes.ts', 'scene', 'query', 'enum', 'service', ['src/services/activity-center.ts', 'Number(gameSceneIdInput) === 2 ? 2 : 1']],
+    ['activity-center/overview-routes.ts', 'gameSceneId', 'query', 'enum', 'service', ['src/services/activity-center.ts', 'Number(gameSceneIdInput) === 2 ? 2 : 1']],
     // 账号与日志查询：全是文本过滤条件、账号引用或布尔开关。
     ['account-routes.ts', 'accountId', 'query', 'text', 'route'],
     ['account-routes.ts', 'event', 'query', 'text', 'route'],
@@ -190,9 +201,6 @@ const INPUT_SURFACE = [
 
     // 登录任务：taskId 是内存表的键，不是数值。
     ['qq-login-routes.ts', 'taskId', 'params', 'text', 'route'],
-    // QQ 扫码服务连接测试：地址与签名仅管理员可提交，服务层校验 URL 协议后调用外部健康检查。
-    ['qq-login-routes.ts', 'endpoint', 'body', 'text', 'route'],
-    ['qq-login-routes.ts', 'signature', 'body', 'text', 'route'],
 
     // 在线更新：旧的作业视角路由（system-update-routes.ts）已经退役，
     // 输入面只剩程序更新阶段接口的只读查询，没有需要收敛的数值入参。

@@ -12,6 +12,7 @@ const logger = createModuleLogger('admin');
  *
  * GET  /api/announcements 所有登录用户都可读历史记录（全局鉴权中间件在 auth-routes 注册）。
  * POST /api/announcements 仅管理员可发布，路由内显式再挂 requireAdmin 双重保险。
+ * DELETE /api/announcements/:id 仅管理员可删除历史公告。
  */
 function mountAnnouncementRoutes(app: Application): void {
     app.get('/api/announcements', (_req: Request, res: Response) => {
@@ -37,6 +38,20 @@ function mountAnnouncementRoutes(app: Application): void {
             return;
         }
         res.status(201).json({ ok: true, data: result.data });
+    });
+
+    app.delete('/api/announcements/:id', requireAdmin, (req: Request, res: Response) => {
+        try {
+            const result = announcements.deleteAnnouncement(req.params?.id);
+            if (!result.ok) {
+                res.status(result.status || 400).json({ ok: false, error: result.error });
+                return;
+            }
+            res.json({ ok: true, data: result.data });
+        } catch (error: any) {
+            logger.error('删除公告失败', { error: String(error?.message || error) });
+            res.status(500).json({ ok: false, error: '删除公告失败，请稍后重试' });
+        }
     });
 }
 

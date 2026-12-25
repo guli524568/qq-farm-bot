@@ -133,6 +133,27 @@ const loginAccountInitial = computed(() => loginAccountName.value.replace(/[()�
 const showLoginIdentity = computed(() => userStore.isAdmin && loginAccountName.value !== '未登录')
 const loginRoleLabel = computed(() => userStore.isAdmin ? '管理员' : '普通用户')
 
+// 管理员能看到全部用户的账号：下拉列表优先展示管理员自己的游戏账号，
+// 其他用户的账号按原顺序排在后面；普通用户仍只看到自己名下的账号。
+const menuAccounts = computed(() => {
+  if (!userStore.isAdmin)
+    return accounts.value
+  const adminIds = new Set(['admin'])
+  const selfId = cleanText(userStore.userInfo?.id)
+  if (selfId)
+    adminIds.add(selfId)
+  const own: Account[] = []
+  const others: Account[] = []
+  for (const acc of accounts.value) {
+    const owner = cleanText(acc.ownerId)
+    if (!owner || adminIds.has(owner))
+      own.push(acc)
+    else
+      others.push(acc)
+  }
+  return [...own, ...others]
+})
+
 const displayName = computed(() => accountDisplayName(currentAccount.value))
 const currentAvatarSrc = computed(() => avatarSource(currentAccount.value))
 const currentSubtitle = computed(() => accountSubtitle(currentAccount.value))
@@ -364,9 +385,9 @@ async function handleAccountSaved() {
             <div class="account-menu-divider account-menu-stagger" role="separator" :style="{ '--i': 0 }" />
 
             <div class="account-menu-list custom-scrollbar" role="none">
-              <template v-if="accounts.length > 0">
+              <template v-if="menuAccounts.length > 0">
                 <div
-                  v-for="(acc, index) in accounts"
+                  v-for="(acc, index) in menuAccounts"
                   :key="acc.id || acc.uin"
                   class="account-menu-row account-menu-stagger"
                   role="none"
@@ -430,7 +451,7 @@ async function handleAccountSaved() {
             <div
               class="account-menu-divider account-menu-stagger"
               role="separator"
-              :style="{ '--i': accounts.length + 1 }"
+              :style="{ '--i': menuAccounts.length + 1 }"
             />
 
             <div class="account-menu-footer" role="none">
@@ -438,7 +459,7 @@ async function handleAccountSaved() {
                 type="button"
                 class="account-menu-action account-menu-stagger"
                 role="menuitem"
-                :style="{ '--i': accounts.length + 1 }"
+                :style="{ '--i': menuAccounts.length + 1 }"
                 @click="openAddAccount"
               >
                 <span class="i-carbon-add" aria-hidden="true" />
@@ -448,7 +469,7 @@ async function handleAccountSaved() {
                 to="/settings"
                 class="account-menu-action account-menu-stagger"
                 role="menuitem"
-                :style="{ '--i': accounts.length + 2 }"
+                :style="{ '--i': menuAccounts.length + 2 }"
                 @click="closeDropdown()"
               >
                 <span class="i-carbon-add-alt" aria-hidden="true" />

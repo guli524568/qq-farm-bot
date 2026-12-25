@@ -20,6 +20,7 @@ function setupRoutes() {
     const app = {
         get(routePath, ...handlers) { routes.set(`GET ${routePath}`, handlers); },
         post(routePath, ...handlers) { routes.set(`POST ${routePath}`, handlers); },
+        delete(routePath, ...handlers) { routes.set(`DELETE ${routePath}`, handlers); },
     };
     mountAnnouncementRoutes(app);
     return { routes };
@@ -41,6 +42,17 @@ function makeReq(overrides = {}) {
 async function postAnnouncement(routes, req) {
     const handlers = routes.get('POST /api/announcements');
     assert.ok(Array.isArray(handlers) && handlers.length === 2, 'POST /api/announcements 必须先过 requireAdmin');
+    const res = makeRes();
+    let nextCalled = false;
+    handlers[0](req, res, () => { nextCalled = true; });
+    if (!nextCalled) return res;
+    await handlers[1](req, res);
+    return res;
+}
+
+async function deleteAnnouncement(routes, req) {
+    const handlers = routes.get('DELETE /api/announcements/:id');
+    assert.ok(Array.isArray(handlers) && handlers.length === 2, 'DELETE /api/announcements/:id 必须先过 requireAdmin');
     const res = makeRes();
     let nextCalled = false;
     handlers[0](req, res, () => { nextCalled = true; });
@@ -100,6 +112,28 @@ test('公告模型：发布、校验并持久化到 announcements.json，历史�
     resetStore();
 });
 
+test('公告模型：删除历史公告会持久化移除，重复删除返回不存在', () => {
+    resetStore();
+    const first = announcements.createAnnouncement({ title: '保留', content: '第一条' });
+    const second = announcements.createAnnouncement({ title: '删除我', content: '第二条' });
+    assert.equal(first.ok, true);
+    assert.equal(second.ok, true);
+
+    const deleted = announcements.deleteAnnouncement(second.data.id);
+    assert.equal(deleted.ok, true);
+    assert.deepEqual(deleted.data, { id: second.data.id, deleted: true });
+    assert.deepEqual(announcements.getAnnouncements().map(item => item.id), [first.data.id]);
+    const saved = JSON.parse(fs.readFileSync(DATA_FILE, 'utf8'));
+    assert.deepEqual(saved.announcements.map(item => item.id), [first.data.id]);
+
+    const again = announcements.deleteAnnouncement(second.data.id);
+    assert.equal(again.ok, false);
+    assert.equal(again.status, 404);
+    assert.equal(announcements.deleteAnnouncement('   ').status, 400);
+    assert.deepEqual(announcements.getAnnouncements().map(item => item.id), [first.data.id]);
+    resetStore();
+});
+
 test('公告接口：普通用户可读历史，但发布被 403 拒绝', async () => {
     // 路由挂载顺序：公告路由必须在全局鉴权中间件之后，GET 历史才会继承登录校验。
     const indexSource = fs.readFileSync(path.join(__dirname, '../src/controllers/admin/index.ts'), 'utf8');
@@ -152,4 +186,35 @@ test('公告接口：管理员发布成功并可被所有登录用户读取', as
     }));
     assert.equal(invalid.statusCode, 400);
     assert.equal(invalid.body.ok, false);
+});
+
+test('公告接口：仅管理员可删除历史公告，普通用户 403，缺失公告 404', async () => {
+    resetStore();
+    const { routes } = setupRoutes();
+    const created = announcements.createAnnouncement({ title: '待删除', content: '删除测试', createdByName: 'admin' });
+    assert.equal(created.ok, true);
+
+    const forbidden = await deleteAnnouncement(routes, makeReq({
+        authUser: { userId: 'u1', username: 'normal', role: 'user' },
+        params: { id: created.data.id },
+    }));
+    assert.equal(forbidden.statusCode, 403);
+    assert.equal(forbidden.body.ok, false);
+    assert.match(forbidden.body.error, /管理员/);
+    assert.equal(announcements.getAnnouncements().length, 1);
+
+    const removed = await deleteAnnouncement(routes, makeReq({
+        authUser: { userId: 'admin', username: 'admin', role: 'admin' },
+        params: { id: created.data.id },
+    }));
+    assert.equal(removed.statusCode, 200);
+    assert.deepEqual(removed.body, { ok: true, data: { id: created.data.id, deleted: true } });
+    assert.deepEqual(announcements.getAnnouncements(), []);
+
+    const missing = await deleteAnnouncement(routes, makeReq({
+        authUser: { userId: 'admin', username: 'admin', role: 'admin' },
+        params: { id: created.data.id },
+    }));
+    assert.equal(missing.statusCode, 404);
+    assert.equal(missing.body.ok, false);
 });

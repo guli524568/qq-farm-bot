@@ -98,6 +98,17 @@ export const useAnnouncementStore = defineStore('announcement', () => {
     return created
   }
 
+  async function deleteAnnouncement(id: string) {
+    const targetId = String(id || '').trim()
+    if (!targetId)
+      throw new Error('缺少公告 ID')
+    const res = await api.delete(`/api/announcements/${encodeURIComponent(targetId)}`, { errorFeedback: 'consumer' })
+    if (!res.data?.ok)
+      throw new Error(getApiErrorMessage(res.data, '删除公告失败'))
+    announcements.value = announcements.value.filter(item => item.id !== targetId)
+    return true
+  }
+
   function markAllSeen() {
     lastSeenAt.value = Math.max(Date.now(), latestAt.value)
   }
@@ -115,6 +126,7 @@ export const useAnnouncementStore = defineStore('announcement', () => {
     muteLoginPopupToday,
     fetchAnnouncements,
     publishAnnouncement,
+    deleteAnnouncement,
     markAllSeen,
   }
 })

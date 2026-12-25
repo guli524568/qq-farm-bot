@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import type { Announcement } from '@/stores/announcement'
 import { NCard } from 'naive-ui/es/card'
 import { NModal } from 'naive-ui/es/modal'
 import { computed, onBeforeUnmount, onMounted, reactive, ref } from 'vue'
@@ -21,6 +22,9 @@ const formNotice = ref('')
 const form = reactive({ title: '', content: '', loginPopup: false })
 // 历史公告默认收起超长内容，点击单条公告右上角即可展开/收起，布局参考侧栏 Token 卡片。
 const expandedAnnouncementIds = ref<Record<string, boolean>>({})
+const pendingDeleteId = ref('')
+const deletingId = ref('')
+const deleteError = ref('')
 let pollTimer: ReturnType<typeof setInterval> | null = null
 
 const isAdmin = computed(() => userStore.isAdmin)
@@ -47,8 +51,10 @@ async function openModal() {
 }
 
 function closeModal() {
-  if (publishing.value)
+  if (publishing.value || deletingId.value)
     return
+  pendingDeleteId.value = ''
+  deleteError.value = ''
   showModal.value = false
 }
 
@@ -69,6 +75,43 @@ function toggleAnnouncementContent(id: string) {
   expandedAnnouncementIds.value = {
     ...expandedAnnouncementIds.value,
     [id]: !expandedAnnouncementIds.value[id],
+  }
+}
+
+function askDeleteAnnouncement(id: string) {
+  if (deletingId.value)
+    return
+  deleteError.value = ''
+  pendingDeleteId.value = id
+}
+
+function cancelDeleteAnnouncement() {
+  if (deletingId.value)
+    return
+  pendingDeleteId.value = ''
+  deleteError.value = ''
+}
+
+async function deleteAnnouncement(item: Announcement) {
+  if (deletingId.value)
+    return
+  deletingId.value = item.id
+  deleteError.value = ''
+  try {
+    await announcementStore.deleteAnnouncement(item.id)
+    pendingDeleteId.value = ''
+    const nextExpanded = { ...expandedAnnouncementIds.value }
+    delete nextExpanded[item.id]
+    expandedAnnouncementIds.value = nextExpanded
+    formNotice.value = '公告已删除'
+    toast.success('公告已删除')
+  }
+  catch (cause: any) {
+    deleteError.value = cause?.message || '删除公告失败，请稍后重试'
+    toast.error(deleteError.value)
+  }
+  finally {
+    deletingId.value = ''
   }
 }
 
@@ -130,20 +173,20 @@ onBeforeUnmount(() => {
 
     <NModal
       :show="showModal"
-      :mask-closable="!publishing"
-      :close-on-esc="!publishing"
+      :mask-closable="!publishing && !deletingId"
+      :close-on-esc="!publishing && !deletingId"
       @update:show="onModalShowChange"
     >
       <NCard
         class="announcement-card"
         title="公告"
         :bordered="false"
-        :closable="!publishing"
+        :closable="!publishing && !deletingId"
         @close="closeModal"
       >
         <div class="announcement-body">
           <div v-if="!isAdmin" class="announcement-role-hint">
-            历史公告记录 · 仅管理员可以发布公告
+            历史公告记录 · 仅管理员可以发布和删除公告
           </div>
 
           <section v-else class="announcement-composer" aria-label="发布公告">
@@ -255,13 +298,48 @@ onBeforeUnmount(() => {
                   </p>
                 </div>
                 <div class="announcement-meta">
-                  {{ item.createdByName || '管理员' }} 发布
+                  <span>{{ item.createdByName || '管理员' }} 发布</span>
+                  <div v-if="isAdmin" class="announcement-item-actions">
+                    <template v-if="pendingDeleteId === item.id">
+                      <span class="announcement-delete-hint">确定删除？</span>
+                      <button
+                        type="button"
+                        class="announcement-delete-cancel"
+                        :disabled="deletingId === item.id"
+                        @click="cancelDeleteAnnouncement"
+                      >
+                        取消
+                      </button>
+                      <button
+                        type="button"
+                        class="announcement-delete-confirm"
+                        :disabled="deletingId === item.id"
+                        @click="deleteAnnouncement(item)"
+                      >
+                        {{ deletingId === item.id ? '删除中…' : '确认删除' }}
+                      </button>
+                    </template>
+                    <button
+                      v-else
+                      type="button"
+                      class="announcement-delete-trigger"
+                      :aria-label="`删除公告：${item.title}`"
+                      :disabled="!!deletingId"
+                      @click="askDeleteAnnouncement(item.id)"
+                    >
+                      <span class="i-carbon-trash-can" aria-hidden="true" />
+                      <span>删除</span>
+                    </button>
+                  </div>
                 </div>
               </li>
             </ul>
 
             <p v-if="announcementStore.error && announcementStore.announcements.length" class="announcement-feedback is-error" role="alert">
               刷新失败：{{ announcementStore.error }}
+            </p>
+            <p v-if="deleteError" class="announcement-feedback is-error" role="alert">
+              {{ deleteError }}
             </p>
           </section>
         </div>
@@ -586,9 +664,72 @@ onBeforeUnmount(() => {
   overflow-wrap: anywhere;
 }
 .announcement-meta {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px 10px;
   margin-top: 8px;
   color: var(--muted-text);
   font-size: var(--text-caption, 12px);
+}
+.announcement-item-actions {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+}
+.announcement-delete-trigger,
+.announcement-delete-cancel,
+.announcement-delete-confirm {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  padding: 2px 6px;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  font-size: var(--text-caption, 12px);
+  line-height: 1.4;
+  cursor: pointer;
+  transition:
+    color 150ms,
+    background 150ms;
+}
+.announcement-delete-trigger,
+.announcement-delete-cancel {
+  color: var(--muted-text);
+}
+.announcement-delete-cancel:hover,
+.announcement-delete-cancel:focus-visible {
+  color: var(--theme-primary);
+  background: color-mix(in srgb, var(--theme-primary) 8%, transparent);
+}
+.announcement-delete-trigger:hover,
+.announcement-delete-trigger:focus-visible {
+  color: var(--ui-danger);
+  background: var(--ui-danger-soft);
+}
+.announcement-delete-trigger > span:first-child {
+  font-size: 13px;
+}
+.announcement-delete-hint {
+  color: var(--ui-danger);
+}
+.announcement-delete-confirm {
+  color: var(--ui-danger);
+  background: var(--ui-danger-soft);
+  font-weight: 600;
+}
+.announcement-delete-confirm:hover,
+.announcement-delete-confirm:focus-visible {
+  background: color-mix(in srgb, var(--ui-danger) 18%, transparent);
+}
+.announcement-delete-trigger:disabled,
+.announcement-delete-cancel:disabled,
+.announcement-delete-confirm:disabled {
+  cursor: not-allowed;
+  opacity: 0.6;
 }
 @media (max-width: 639px) {
   .announcement-trigger {
