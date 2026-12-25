@@ -48,6 +48,38 @@ function setOfflineReminderForRequest(req: Request, body: any) {
     return store.setOfflineReminderForUser(String(auth.userId || ''), body);
 }
 
+function getOwnedAccountIdsForUser(userId: string): string[] {
+    const all = store.getAccounts?.().accounts || [];
+    const owner = String(userId || '').trim();
+    if (!owner) return [];
+    return all
+        .filter((account: any) => String(account?.ownerId || 'admin') === owner)
+        .map((account: any) => String(account.id || ''))
+        .filter(Boolean);
+}
+
+function buildUserQqBotState(req: Request) {
+    const auth = getRequestAuth(req);
+    const userId = auth && !isAdminAuth(auth) ? String(auth.userId || '').trim() : '';
+    const svc = require('../../services/qq-bot-push').getActiveQqBotPush();
+    const globalConfig = store.getQqBotPush ? store.getQqBotPush() : {};
+    const status = svc ? svc.getStatus() : {};
+    const binding = userId && store.getUserQqBotBinding
+        ? store.getUserQqBotBinding(userId)
+        : { users: [], defaultOpenid: '', accountRoutes: {} };
+    const capture = userId && svc && typeof svc.getCaptureState === 'function'
+        ? svc.getCaptureState(userId)
+        : { active: false, ownerIsMe: false, busy: false, expiresAt: 0, remainingSec: 0 };
+    return {
+        available: Boolean(globalConfig.channelEnabled && globalConfig.enabled && globalConfig.appId && globalConfig.appSecret),
+        connected: Boolean(status.connected),
+        users: Array.isArray(binding.users) ? binding.users : [],
+        defaultOpenid: String(binding.defaultOpenid || ''),
+        accountRoutes: binding.accountRoutes && typeof binding.accountRoutes === 'object' ? binding.accountRoutes : {},
+        capture,
+    };
+}
+
 function mountAccountRoutes(app: Application, ctx: AdminContext): void {
 
     // API: 账号管理
@@ -711,6 +743,162 @@ function mountAccountRoutes(app: Application, ctx: AdminContext): void {
             res.json({ ok: true, data: { ...result, config: svc.getConfig(), status: svc.getStatus() } });
         } catch (e: any) {
             return res.status(400).json({ ok: false, error: e?.message || '删除用户失败' });
+        }
+    });
+
+    // ===== 普通用户自己的 QQ 机器人绑定与路由（管理员路径在 index.ts 中放行本前缀） =====
+    app.get('/api/settings/qq-bot-push/my', (req: Request, res: Response) => {
+        try {
+            const auth = getRequestAuth(req);
+            if (!auth) return res.status(401).json({ ok: false, error: '请先登录' });
+            res.json({ ok: true, data: buildUserQqBotState(req) });
+        } catch (e: any) {
+            handleApiError(res, e);
+        }
+    });
+
+    app.post('/api/settings/qq-bot-push/my/capture', (req: Request, res: Response) => {
+        try {
+            const auth = getRequestAuth(req);
+            if (!auth) return res.status(401).json({ ok: false, error: '请先登录' });
+            if (isAdminAuth(auth)) return res.status(400).json({ ok: false, error: '管理员请使用全局 QQ 机器人设置捕获' });
+            const userId = String(auth.userId || '').trim();
+            if (!userId) return res.status(400).json({ ok: false, error: '缺少用户信息' });
+            const svc = require('../../services/qq-bot-push').getActiveQqBotPush();
+            if (!svc) return res.status(500).json({ ok: false, error: '推送服务未初始化' });
+            const capture = svc.startCapture(userId);
+            res.json({ ok: true, data: { capture }, message: '已开始捕获，请用要绑定的 QQ 给机器人发一条消息（2 分钟内有效）' });
+        } catch (e: any) {
+            return res.status(400).json({ ok: false, error: e?.message || '启动捕获失败' });
+        }
+    });
+
+    app.post('/api/settings/qq-bot-push/my/default', (req: Request, res: Response) => {
+        try {
+            const auth = getRequestAuth(req);
+            if (!auth) return res.status(401).json({ ok: false, error: '请先登录' });
+            if (isAdminAuth(auth)) return res.status(400).json({ ok: false, error: '管理员请使用全局 QQ 机器人设置' });
+            const userId = String(auth.userId || '').trim();
+            const openid = String((req.body || {}).openid || '').trim();
+            if (!userId || !openid) return res.status(400).json({ ok: false, error: '缺少 QQ 用户信息' });
+            store.setUserQqBotDefault(userId, openid);
+            res.json({ ok: true, data: buildUserQqBotState(req) });
+        } catch (e: any) {
+            return res.status(400).json({ ok: false, error: e?.message || '设置默认 QQ 失败' });
+        }
+    });
+
+    app.post('/api/settings/qq-bot-push/my/delete-user', (req: Request, res: Response) => {
+        try {
+            const auth = getRequestAuth(req);
+            if (!auth) return res.status(401).json({ ok: false, error: '请先登录' });
+            if (isAdminAuth(auth)) return res.status(400).json({ ok: false, error: '管理员请使用全局 QQ 机器人设置' });
+            const userId = String(auth.userId || '').trim();
+            const openid = String((req.body || {}).openid || '').trim();
+            if (!userId || !openid) return res.status(400).json({ ok: false, error: '缺少 QQ 用户信息' });
+            store.deleteUserQqBotOpenid(userId, openid);
+            res.json({ ok: true, data: buildUserQqBotState(req), message: '已解除该 QQ 绑定' });
+        } catch (e: any) {
+            return res.status(400).json({ ok: false, error: e?.message || '解绑 QQ 失败' });
+        }
+    });
+
+    app.post('/api/settings/qq-bot-push/my', (req: Request, res: Response) => {
+        try {
+            const auth = getRequestAuth(req);
+            if (!auth) return res.status(401).json({ ok: false, error: '请先登录' });
+            if (isAdminAuth(auth)) return res.status(400).json({ ok: false, error: '管理员请使用全局 QQ 机器人设置' });
+            const userId = String(auth.userId || '').trim();
+            if (!userId) return res.status(400).json({ ok: false, error: '缺少用户信息' });
+            const body = (req.body && typeof req.body === 'object') ? req.body : {};
+            const patch: { defaultOpenid?: string; accountRoutes?: Record<string, string[]> } = {};
+            if (body.defaultOpenid !== undefined) patch.defaultOpenid = String(body.defaultOpenid || '').trim();
+            if (body.accountRoutes !== undefined) {
+                if (!body.accountRoutes || typeof body.accountRoutes !== 'object' || Array.isArray(body.accountRoutes)) {
+                    return res.status(400).json({ ok: false, error: '账号路由格式不正确' });
+                }
+                const owned = new Set(getOwnedAccountIdsForUser(userId));
+                const routes: Record<string, string[]> = {};
+                for (const [accountId, rawList] of Object.entries(body.accountRoutes as Record<string, unknown>)) {
+                    const id = String(accountId || '').trim();
+                    // 普通用户只能配置自己名下的农场账号
+                    if (!id || !owned.has(id)) continue;
+                    const list = Array.isArray(rawList)
+                        ? Array.from(new Set(rawList.map((item: any) => String(item || '').trim()).filter(Boolean)))
+                        : [];
+                    routes[id] = list;
+                }
+                patch.accountRoutes = routes;
+            }
+            store.setUserQqBotRouting(userId, patch);
+            res.json({ ok: true, data: buildUserQqBotState(req), message: 'QQ 机器人设置已保存' });
+        } catch (e: any) {
+            return res.status(400).json({ ok: false, error: e?.message || '保存 QQ 机器人设置失败' });
+        }
+    });
+
+    app.post('/api/settings/qq-bot-push/my/test', async (req: Request, res: Response) => {
+        try {
+            const auth = getRequestAuth(req);
+            if (!auth) return res.status(401).json({ ok: false, error: '请先登录' });
+            if (isAdminAuth(auth)) return res.status(400).json({ ok: false, error: '管理员请使用全局 QQ 机器人设置' });
+            const userId = String(auth.userId || '').trim();
+            const binding = userId && store.getUserQqBotBinding ? store.getUserQqBotBinding(userId) : { users: [], defaultOpenid: '' };
+            const target = String((req.body || {}).openid || binding.defaultOpenid || '').trim();
+            if (!target || !Array.isArray(binding.users) || !binding.users.some((user: any) => user.openid === target)) {
+                return res.status(400).json({ ok: false, error: '请先绑定要接收测试消息的 QQ' });
+            }
+            const svc = require('../../services/qq-bot-push').getActiveQqBotPush();
+            if (!svc) return res.status(500).json({ ok: false, error: '推送服务未初始化' });
+            const result = await svc.testSend(target);
+            res.json({ ok: true, data: result, message: '测试消息已发送' });
+        } catch (e: any) {
+            return res.status(400).json({ ok: false, error: e?.message || '测试发送失败' });
+        }
+    });
+
+    // ===== 管理员查看/管理普通用户的 QQ 绑定（前缀受管理员权限保护） =====
+    app.get('/api/settings/qq-bot-push/user-bindings', (_req: Request, res: Response) => {
+        try {
+            const userStore = require('../../models/user-store');
+            const list = store.listUserQqBotBindings ? store.listUserQqBotBindings() : [];
+            const accounts = store.getAccounts?.().accounts || [];
+            const usernameById = new Map<string, string>(
+                (userStore.listUsers ? userStore.listUsers() : []).map((user: any) => [String(user.id || ''), String(user.username || '')]),
+            );
+            const bindings = list.map((binding: any) => {
+                const routes = binding.accountRoutes && typeof binding.accountRoutes === 'object' ? binding.accountRoutes : {};
+                return {
+                    userId: binding.userId,
+                    username: usernameById.get(String(binding.userId)) || String(binding.userId),
+                    users: binding.users || [],
+                    defaultOpenid: binding.defaultOpenid || '',
+                    accountRoutes: routes,
+                    accounts: Object.entries(routes).map(([id, openids]) => {
+                        const account = accounts.find((item: any) => String(item.id) === String(id));
+                        return {
+                            id,
+                            name: account?.name || id,
+                            exists: Boolean(account),
+                            openids: Array.isArray(openids) ? openids : [],
+                        };
+                    }),
+                };
+            });
+            res.json({ ok: true, data: { bindings } });
+        } catch (e: any) {
+            handleApiError(res, e);
+        }
+    });
+
+    app.post('/api/settings/qq-bot-push/user-bindings/delete-user', (req: Request, res: Response) => {
+        try {
+            const { userId, openid } = req.body || {};
+            if (!userId || !openid) return res.status(400).json({ ok: false, error: '缺少用户或 QQ 信息' });
+            const binding = store.deleteUserQqBotOpenid(String(userId), String(openid));
+            res.json({ ok: true, data: { binding }, message: '已解除该用户的 QQ 绑定' });
+        } catch (e: any) {
+            return res.status(400).json({ ok: false, error: e?.message || '解绑失败' });
         }
     });
 

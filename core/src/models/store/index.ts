@@ -4,6 +4,7 @@ const accountConfig = require('./account-config');
 const accounts = require('./accounts');
 const harvestLinks = require('./harvest-links');
 const userNotifications = require('./user-notifications');
+const userQqBot = require('./user-qq-bot');
 
 function getOfflineReminderForUser(userId: unknown) {
     const key = String(userId || '').trim();
@@ -98,6 +99,12 @@ module.exports = {
     getOfflineReminderForAccount,
     getQqBotPush: globalConfig.getQqBotPush,
     setQqBotPush: globalConfig.setQqBotPush,
+    getUserQqBotBinding: userQqBot.getUserQqBotBinding,
+    bindQqBotUser: userQqBot.bindQqBotUser,
+    setUserQqBotDefault: userQqBot.setUserQqBotDefault,
+    deleteUserQqBotOpenid: userQqBot.deleteUserQqBotOpenid,
+    setUserQqBotRouting: userQqBot.setUserQqBotRouting,
+    listUserQqBotBindings: userQqBot.listUserQqBotBindings,
     getSmtp: globalConfig.getSmtp,
     setSmtp: globalConfig.setSmtp,
 

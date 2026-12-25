@@ -12,6 +12,7 @@ import GiftCodeRedeemCard from '@/components/settings/GiftCodeRedeemCard.vue'
 import PushChannelsManager from '@/components/settings/PushChannelsManager.vue'
 import QQBotPushSettings from '@/components/settings/QQBotPushSettings.vue'
 import SmtpSettings from '@/components/settings/SmtpSettings.vue'
+import UserQqBotSettings from '@/components/settings/UserQqBotSettings.vue'
 import VersionUpdatePanel from '@/components/settings/VersionUpdatePanel.vue'
 import AsyncActionButton from '@/components/ui/AsyncActionButton.vue'
 import BaseButton from '@/components/ui/BaseButton.vue'
@@ -1079,12 +1080,15 @@ async function handleResetSystemConfig() {
             <!-- 发件箱是全局的：所有「邮箱」推送渠道共用这一份 SMTP 配置。 -->
             <SmtpSettings v-if="userStore.isAdmin" class="mt-4" />
 
-            <!-- QQ 机器人推送：与邮件/钉钉等渠道并列，独立开关、独立绑定。 -->
+            <!-- QQ 机器人推送：管理员配置机器人与全局策略；普通用户绑定自己的 QQ 并配置自己的账号路由。 -->
             <div v-if="userStore.isAdmin" ref="qqBotAnchor" class="scroll-mt-4">
               <QQBotPushSettings class="mt-4" />
             </div>
+            <div v-else ref="qqBotAnchor" class="scroll-mt-4">
+              <UserQqBotSettings class="mt-4" />
+            </div>
             <p v-if="!userStore.isAdmin" class="mt-4 text-xs text-[var(--muted-text)] leading-relaxed">
-              邮件发件箱（SMTP）与 QQ 机器人推送由管理员统一配置；当前账号可配置自己的推送渠道、通知类型与提醒内容。
+              邮件发件箱（SMTP）由管理员统一配置；QQ 机器人使用管理员配置的机器人应用，但绑定哪些 QQ、哪些账号推送给该 QQ 由当前账号自行管理。
             </p>
 
             <fieldset class="mt-4">

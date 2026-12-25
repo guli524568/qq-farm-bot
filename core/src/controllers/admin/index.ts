@@ -226,7 +226,9 @@ function startAdminServer(dataProvider: any): void {
         // 普通用户添加账号时需要读取“哪些扫码登录方式已开启”，但接口地址和签名属于管理员配置，
         // 不能下发给普通用户；GET /api/settings/login-config 在 handler 内按角色裁剪字段。
         const isSharedLoginConfigRead = req.method === 'GET' && reqPath === '/api/settings/login-config';
-        if (!isSharedLoginConfigRead && ADMIN_ONLY_PREFIXES.some(prefix => reqPath === prefix || reqPath.startsWith(prefix))) {
+        // 普通用户可访问自己的 QQ 机器人绑定接口；管理员接口仍在 /api/settings/qq-bot-push 下受保护
+        const isUserQqBotPath = reqPath === '/api/settings/qq-bot-push/my' || reqPath.startsWith('/api/settings/qq-bot-push/my/');
+        if (!isSharedLoginConfigRead && !isUserQqBotPath && ADMIN_ONLY_PREFIXES.some(prefix => reqPath === prefix || reqPath.startsWith(prefix))) {
             return requireAdmin(req, res, next);
         }
         return next();

@@ -1,12 +1,20 @@
 {
   "major": 3,
-  "minor": 75,
-  "patch": 3,
-  "build": 577,
-  "version": "3.75.3",
-  "updatedAt": "2026-12-25T06:39:24.082Z",
-  "lastCommit": "7fbc22c8",
+  "minor": 76,
+  "patch": 0,
+  "build": 578,
+  "version": "3.76.0",
+  "updatedAt": "2026-12-25T07:07:30.825Z",
+  "lastCommit": "535dbb36",
   "history": [
+    {
+      "version": "3.76.0",
+      "build": 578,
+      "date": "2026-12-25",
+      "summary": "支持普通用户绑定 QQ 机器人并隔离通知",
+      "commit": "535dbb36",
+      "type": "minor"
+    },
     {
       "version": "3.75.3",
       "build": 577,

@@ -149,6 +149,7 @@ interface ReloginSession {
     startedAt: number;
     session: any;
     wx: any;
+    replyOpenid?: string;
 }
 
 // 活动实例引用：供 admin 路由访问（无需改动 provider/context 链路）
@@ -204,6 +205,13 @@ function createQqBotPushService(options: any = {}) {
     let discoveredUsers: QqBotUser[] = Array.isArray(rawConfig.discoveredUsers) ? rawConfig.discoveredUsers : [];
     // 当前进行中的扫码重新登录会话：按账号 ID 隔离，避免多账号互相顶掉二维码
     const reloginSessions = new Map<string, ReloginSession>();
+    // QQ 用户捕获会话：同一时间只允许一个用户捕获，绑定归属到发起捕获的登录账号
+    const CAPTURE_TTL_MS = 120_000;
+    let captureState: { ownerId: string; startedAt: number; expiresAt: number } | null = null;
+    function activeCapture(): { ownerId: string; startedAt: number; expiresAt: number } | null {
+        if (captureState && captureState.expiresAt <= Date.now()) captureState = null;
+        return captureState;
+    }
     // 等待扫码最长时长：到点后直接停止等待并清理会话
     const QR_WAIT_TIMEOUT_MS = 110_000;
 
@@ -320,9 +328,27 @@ function createQqBotPushService(options: any = {}) {
         return { ...config, eventKeys: [...config.eventKeys] };
     }
 
-    // 账号的接收用户列表：显式配置（含空数组=关闭）优先，未配置才回退默认 openid
+    // 账号的接收用户列表：
+    //  - 管理员账号（ownerId=admin 或缺失）走管理员全局配置；
+    //  - 普通用户账号只走该用户自己的绑定与账号路由，绝不回退管理员默认 QQ。
     function getRecipientsForAccount(accountId: string): string[] {
-        return resolveRecipientsForAccount(config, accountId);
+        const id = String(accountId || '');
+        let account: any = null;
+        try { account = deps.getAccount(id); } catch { account = null; }
+        const ownerId = String(account?.ownerId || 'admin').trim() || 'admin';
+        if (ownerId !== 'admin') {
+            if (!store || typeof store.getUserQqBotBinding !== 'function') return [];
+            try {
+                const binding = store.getUserQqBotBinding(ownerId) || {};
+                return resolveRecipientsForAccount({
+                    openid: String(binding.defaultOpenid || ''),
+                    accountRoutes: binding.accountRoutes || {},
+                }, id);
+            } catch {
+                return [];
+            }
+        }
+        return resolveRecipientsForAccount(config, id);
     }
 
     function setConfig(input: any): QqBotPushConfig {
@@ -452,12 +478,6 @@ function createQqBotPushService(options: any = {}) {
         const buttonData = String(resolved.button_data || '');
         const type = Number(d?.type || 0);
         if (type !== 11) return; // 仅处理消息按钮
-        // 仅指定接收用户可操作
-        if (config.openid && fromOpenid && fromOpenid !== config.openid) {
-            await acknowledgeInteraction(interactionId, 4); // 无权限
-            return;
-        }
-        await acknowledgeInteraction(interactionId, 0);
 
         let payload: any = {};
         try {
@@ -467,11 +487,21 @@ function createQqBotPushService(options: any = {}) {
             payload = { action: buttonData };
         }
         const action = String(payload.action || '');
+        const accountId = String(payload.accountId || '');
+        // 只有该账号配置的接收用户可操作（管理员看全局路由，普通用户看自己的绑定路由）
+        const allowed = !!fromOpenid && (accountId
+            ? getRecipientsForAccount(accountId).includes(fromOpenid)
+            : fromOpenid === config.openid);
+        if (!allowed) {
+            await acknowledgeInteraction(interactionId, 4); // 无权限
+            return;
+        }
+        await acknowledgeInteraction(interactionId, 0);
+
         if (action === 'relogin' || action === 'refreshQr') {
-            const accountId = String(payload.accountId || '');
             const account = deps.getAccount(accountId) || {};
             if (String(account.platform || '') !== 'wx') {
-                await sendText('QQ 账号暂不支持机器人一键重新登录，请在 Web 面板处理。').catch(() => {});
+                await sendText('QQ 账号暂不支持机器人一键重新登录，请在 Web 面板处理。', undefined, fromOpenid).catch(() => {});
                 return;
             }
             // 先探测是否已有可用凭据；没有凭据或当前环境不支持免扫码换码时，直接推二维码
@@ -484,25 +514,26 @@ function createQqBotPushService(options: any = {}) {
                     deps.wxRelogin
                         ? `账号「${account.name || accountId}」尚未保存扫码凭据，正在推送登录二维码…`
                         : `正在为账号「${account.name || accountId}」推送登录二维码…`,
+                    undefined, fromOpenid,
                 ).catch(() => {});
-                await startQrRelogin(accountId, true);
+                await startQrRelogin(accountId, true, fromOpenid);
                 return;
             }
 
-            await sendText(`正在为账号「${account.name || accountId}」重新获取登录 Code…`).catch(() => {});
+            await sendText(`正在为账号「${account.name || accountId}」重新获取登录 Code…`, undefined, fromOpenid).catch(() => {});
             try {
                 const result = await deps.wxRelogin(accountId);
                 if (result?.ok) {
-                    await sendText(`✅ 账号「${account.name || accountId}」已重新获取登录 Code 并上线。`).catch(() => {});
+                    await sendText(`✅ 账号「${account.name || accountId}」已重新获取登录 Code 并上线。`, undefined, fromOpenid).catch(() => {});
                 } else if (result?.reason === 'no_buffer' || result?.reason === 'code_failed') {
                     // 凭据缺失或换 Code 失败（重启后 ticket 失效）：直接推二维码扫码
-                    await sendText(`账号「${account.name || accountId}」扫码凭据已失效，正在推送登录二维码…`).catch(() => {});
-                    await startQrRelogin(accountId, true);
+                    await sendText(`账号「${account.name || accountId}」扫码凭据已失效，正在推送登录二维码…`, undefined, fromOpenid).catch(() => {});
+                    await startQrRelogin(accountId, true, fromOpenid);
                 } else {
-                    await sendText(`❌ 一键重新登录失败：${result?.message || '请稍后重试或在 Web 面板处理。'}`).catch(() => {});
+                    await sendText(`❌ 一键重新登录失败：${result?.message || '请稍后重试或在 Web 面板处理。'}`, undefined, fromOpenid).catch(() => {});
                 }
             } catch (e: any) {
-                await sendText(`❌ 一键重新登录异常：${e?.message || '未知错误'}`).catch(() => {});
+                await sendText(`❌ 一键重新登录异常：${e?.message || '未知错误'}`, undefined, fromOpenid).catch(() => {});
             }
             return;
         }
@@ -528,9 +559,10 @@ function createQqBotPushService(options: any = {}) {
         return true;
     }
 
-    async function startQrRelogin(accountId: string, force: boolean = false): Promise<void> {
+    async function startQrRelogin(accountId: string, force: boolean = false, replyOpenid?: string): Promise<void> {
+        const replyTarget = String(replyOpenid || config.openid || '').trim();
         if (!deps.reloginAccount) {
-            await sendText('当前运行环境不支持从机器人重新登录，请在面板手动操作。');
+            await sendText('当前运行环境不支持从机器人重新登录，请在面板手动操作。', undefined, replyTarget);
             return;
         }
         const key = String(accountId || '');
@@ -540,7 +572,7 @@ function createQqBotPushService(options: any = {}) {
         const existing = reloginSessions.get(key);
         // 同一账号重复请求时仍等待中不重复创建；其他账号请求不受影响
         if (!force && existing && Date.now() - existing.startedAt < QR_WAIT_TIMEOUT_MS - 10_000) {
-            await sendText(`账号「${accountName}」的登录二维码仍在等待扫码，请勿重复点击。`, buildRefreshQrKeyboard(key));
+            await sendText(`账号「${accountName}」的登录二维码仍在等待扫码，请勿重复点击。`, buildRefreshQrKeyboard(key), replyTarget);
             return;
         }
         clearReloginSession(key);
@@ -555,6 +587,7 @@ function createQqBotPushService(options: any = {}) {
             startedAt: Date.now(),
             session,
             wx,
+            replyOpenid: replyTarget,
         });
         syncReloginStatus();
 
@@ -568,7 +601,7 @@ function createQqBotPushService(options: any = {}) {
             '',
             '扫码并在手机上确认后，账号将自动重新上线。二维码过期可点击下方按钮刷新。',
         ].join('\n');
-        await sendMarkdown(qrUrl ? qrMarkdown : qrMarkdown.replace(/!\[[^\n]*\]\([^\n]*\)/g, ''), buildRefreshQrKeyboard(key));
+        await sendMarkdown(qrUrl ? qrMarkdown : qrMarkdown.replace(/!\[[^\n]*\]\([^\n]*\)/g, ''), buildRefreshQrKeyboard(key), replyTarget);
         log('QQ机器人', `已推送账号「${accountName}」的重登二维码，等待扫码`);
 
         // 每个账号的轮询相互独立，失败/超时只清理自己
@@ -577,11 +610,12 @@ function createQqBotPushService(options: any = {}) {
             if (reloginSessions.get(key)?.session !== session) return;
             clearReloginSession(key, session);
             log('QQ机器人', `账号「${accountName}」扫码登录流程失败: ${e?.message || '未知错误'}`);
-            await sendText(`账号「${accountName}」扫码登录失败：${e?.message || '未知错误'}。点击下方按钮重试：`, buildRefreshQrKeyboard(key)).catch(() => {});
+            await sendText(`账号「${accountName}」扫码登录失败：${e?.message || '未知错误'}。点击下方按钮重试：`, buildRefreshQrKeyboard(key), replyTarget).catch(() => {});
         });
     }
 
     async function pollQrRelogin(accountId: string, accountName: string, wx: any, session: any): Promise<void> {
+        const replyTarget = String(session?.replyOpenid || config.openid || '').trim();
         const deadline = Date.now() + QR_WAIT_TIMEOUT_MS;
         let scanStatus = 'waiting';
         while (Date.now() < deadline) {
@@ -597,14 +631,14 @@ function createQqBotPushService(options: any = {}) {
             if (scanStatus === 'cancelled' || scanStatus === 'expired') {
                 clearReloginSession(accountId, session);
                 const reason = scanStatus === 'cancelled' ? '扫码已取消' : '二维码已过期';
-                await sendText(`账号「${accountName}」${reason}。点击下方按钮获取最新二维码：`, buildRefreshQrKeyboard(accountId)).catch(() => {});
+                await sendText(`账号「${accountName}」${reason}。点击下方按钮获取最新二维码：`, buildRefreshQrKeyboard(accountId), replyTarget).catch(() => {});
                 return;
             }
         }
         // 超时：直接停止等待并清理本账号会话
         if (scanStatus !== 'authorized') {
             clearReloginSession(accountId, session);
-            await sendText(`账号「${accountName}」扫码超时，已停止等待。点击下方按钮获取最新二维码：`, buildRefreshQrKeyboard(accountId)).catch(() => {});
+            await sendText(`账号「${accountName}」扫码超时，已停止等待。点击下方按钮获取最新二维码：`, buildRefreshQrKeyboard(accountId), replyTarget).catch(() => {});
             return;
         }
         // 确认并换取 code（确认前再校验一次，避免与新请求竞态）
@@ -627,10 +661,10 @@ function createQqBotPushService(options: any = {}) {
         });
         clearReloginSession(accountId, session);
         if (success) {
-            await sendText(`✅ 账号「${accountName}」扫码登录成功，已重新上线。登录凭据已保存，下次掉线可直接点「重新登录」免扫码上线。`);
+            await sendText(`✅ 账号「${accountName}」扫码登录成功，已重新上线。登录凭据已保存，下次掉线可直接点「重新登录」免扫码上线。`, undefined, replyTarget);
             log('QQ机器人', `账号「${accountName}」扫码登录成功并重新上线（已保存登录凭据）`);
         } else {
-            await sendText(`账号「${accountName}」登录信息已更新，但自动上线失败，请在面板启动账号。`);
+            await sendText(`账号「${accountName}」登录信息已更新，但自动上线失败，请在面板启动账号。`, undefined, replyTarget);
         }
     }
 
@@ -701,14 +735,27 @@ function createQqBotPushService(options: any = {}) {
                         const author = d.author || {};
                         const openid = String(author.user_openid || author.id || '').trim();
                         if (openid) {
-                            recordUser({
+                            const userInfo = {
                                 openid,
                                 nickname: String(author.username || '').trim(),
                                 avatar: String(author.avatar || '').trim(),
                                 lastSeenAt: Date.now(),
-                            });
-                            // 仅在尚未指定接收用户时，自动绑定第一个发消息的人
-                            if (!config.openid) {
+                            };
+                            recordUser(userInfo);
+                            const capture = activeCapture();
+                            if (capture && capture.ownerId !== 'admin') {
+                                // 普通用户正在绑定：把本次捕获到的 openid 归属到发起捕获的账号
+                                try {
+                                    if (store && typeof store.bindQqBotUser === 'function') {
+                                        store.bindQqBotUser(capture.ownerId, userInfo);
+                                        log('QQ机器人', `已捕获并绑定 QQ 用户: ${openid.slice(0, 8)}...`);
+                                    }
+                                } catch (e: any) {
+                                    log('QQ机器人', `绑定用户 QQ 失败: ${e?.message || '未知错误'}`);
+                                }
+                                captureState = null;
+                            } else if (!config.openid && capture && capture.ownerId === 'admin') {
+                                // 管理员捕获时，仅在尚未指定默认接收用户时自动绑定
                                 config = { ...config, openid };
                                 status.openid = openid;
                                 persistUsers();
@@ -1332,15 +1379,17 @@ function createQqBotPushService(options: any = {}) {
         for (const accountId of Array.from(reloginSessions.keys())) {
             clearReloginSession(accountId);
         }
+        captureState = null;
         disconnectGateway();
         log('QQ机器人', '推送服务已停止');
     }
 
-    async function testSend(): Promise<any> {
+    async function testSend(targetOpenid?: string): Promise<any> {
         if (!config.channelEnabled) throw new Error('请先在「推送渠道」里启用 QQ 机器人推送');
         if (!config.enabled) throw new Error('请先开启 QQ 机器人推送');
         if (!config.appId || !config.appSecret) throw new Error('请先填写 AppID 和 AppSecret');
-        if (!config.openid) throw new Error('尚未捕获 openid，请先用 QQ 给机器人发一条消息（或在设置中手动填写）');
+        const target = String(targetOpenid || config.openid || '').trim();
+        if (!target) throw new Error('尚未捕获 openid，请先用 QQ 给机器人发一条消息（或在设置中手动填写）');
         const content = [
             '## 🎮 农场动态（测试）',
             '> 这是一条来自 qq-farm-bot 的测试消息',
@@ -1351,7 +1400,7 @@ function createQqBotPushService(options: any = {}) {
             '- **收获作物** ×5',
             '  收获完成 5 块土地',
         ].join('\n');
-        const result = await sendMarkdown(content);
+        const result = await sendMarkdown(content, undefined, target);
         sentToday += 1;
         minuteBuckets.push(Date.now());
         checkDayReset();
@@ -1424,14 +1473,36 @@ function createQqBotPushService(options: any = {}) {
         return getConfig();
     }
 
-    function startCapture(): void {
+    function startCapture(ownerId: string = 'admin'): { ownerId: string; startedAt: number; expiresAt: number } {
         if (!config.channelEnabled) throw new Error('请先在「推送渠道」里启用 QQ 机器人推送');
-        if (!config.enabled) throw new Error('请先开启 QQ 机器人推送并填写 AppID/AppSecret');
+        if (!config.enabled || !config.appId || !config.appSecret) throw new Error('请先开启 QQ 机器人推送并填写 AppID/AppSecret');
+        const owner = String(ownerId || 'admin').trim() || 'admin';
+        const current = activeCapture();
+        if (current && current.ownerId !== owner) {
+            throw new Error('已有其他用户正在绑定 QQ，请稍后重试');
+        }
         if (!ws || !status.connected) {
             sessionId = '';
             lastSeq = null;
             connectGateway().catch(() => {});
         }
+        const now = Date.now();
+        captureState = { ownerId: owner, startedAt: now, expiresAt: now + CAPTURE_TTL_MS };
+        return { ...captureState };
+    }
+
+    function getCaptureState(viewerId?: string): { active: boolean; ownerIsMe: boolean; busy: boolean; expiresAt: number; remainingSec: number } {
+        const cap = activeCapture();
+        if (!cap) return { active: false, ownerIsMe: false, busy: false, expiresAt: 0, remainingSec: 0 };
+        const viewer = String(viewerId || '').trim();
+        const ownerIsMe = !!viewer && cap.ownerId === viewer;
+        return {
+            active: ownerIsMe,
+            ownerIsMe,
+            busy: !ownerIsMe,
+            expiresAt: cap.expiresAt,
+            remainingSec: Math.max(0, Math.ceil((cap.expiresAt - Date.now()) / 1000)),
+        };
     }
 
     const service = {
@@ -1445,6 +1516,8 @@ function createQqBotPushService(options: any = {}) {
         enqueueLog,
         testSend,
         startCapture,
+        getCaptureState,
+        getRecipientsForAccount,
         flush,
         selectUser,
         sendOfflineNotification,

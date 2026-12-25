@@ -4,7 +4,7 @@ import type { QqBotPushConfig, QqBotPushDetails, QqBotPushRecord } from '@/store
 import { NCard } from 'naive-ui/es/card'
 import { NModal } from 'naive-ui/es/modal'
 import { computed, onMounted, onUnmounted, ref, watch } from 'vue'
-import { getApiErrorMessage } from '@/api'
+import api, { getApiErrorMessage } from '@/api'
 import ConfirmModal from '@/components/ConfirmModal.vue'
 import PushMessageCard from '@/components/settings/PushMessageCard.vue'
 import BaseButton from '@/components/ui/BaseButton.vue'
@@ -34,6 +34,9 @@ const userToDelete = ref<string>('')
 const deletingUser = ref(false)
 // 账号头像加载失败记录
 const accountAvatarErrors = ref<Set<string>>(new Set())
+// 普通用户 QQ 绑定（管理员查看/解绑）
+const userBindings = ref<any[]>([])
+const bindingsLoading = ref(false)
 
 // 选中用户 ref 提前声明：syncLocalFromStore 在其定义之前就会读写它。
 const selectedUserOpenid = ref('')
@@ -75,7 +78,8 @@ const statusClass = computed(() => {
 })
 
 const users = computed(() => store.status.users || [])
-const accounts = computed<Account[]>(() => accountStore.accounts || [])
+// 全局 QQ 机器人路由只配置管理员自己的账号；普通用户账号走各自的绑定与路由
+const accounts = computed<Account[]>(() => (accountStore.accounts || []).filter(acc => String((acc as any).ownerId || 'admin') === 'admin'))
 const selectedUser = computed(() => users.value.find(u => u.openid === selectedUserOpenid.value) || null)
 // 有接收用户时，openid 输入框只读并展示当前选中用户；无用户时可手动填
 const openidDisplay = computed(() => (users.value.length && selectedUser.value)
@@ -229,7 +233,51 @@ onMounted(async () => {
   }
   syncLocalFromStore()
   store.startPolling()
+  fetchUserBindings().catch(() => {})
 })
+
+async function fetchUserBindings() {
+  bindingsLoading.value = true
+  try {
+    const res = await api.get('/api/settings/qq-bot-push/user-bindings')
+    if (res.data?.ok && res.data.data)
+      userBindings.value = Array.isArray(res.data.data.bindings) ? res.data.data.bindings : []
+  }
+  finally {
+    bindingsLoading.value = false
+  }
+}
+
+function bindingRecipientLabel(binding: any, openid: string): string {
+  const user = (binding.users || []).find((u: any) => u.openid === openid)
+  return user?.nickname || shortOpenid(openid)
+}
+
+function bindingRouteText(binding: any, account: any): string {
+  const list = Array.isArray(account.openids) ? account.openids : []
+  if (!list.length)
+    return '不推送'
+  return list.map((openid: string) => bindingRecipientLabel(binding, openid)).join('、')
+}
+
+async function handleAdminUnbindUser(binding: any, openid: string) {
+  if (!window.confirm(`确定解除用户「${binding.username}」绑定的 QQ ${bindingRecipientLabel(binding, openid)} 吗？该操作只影响此用户。`))
+    return
+  try {
+    const res = await api.post('/api/settings/qq-bot-push/user-bindings/delete-user', {
+      userId: binding.userId,
+      openid,
+    })
+    if (!res.data?.ok)
+      throw new Error(res.data?.error || '解绑失败')
+    toast.success('已解除该用户的 QQ 绑定')
+    await fetchUserBindings()
+    await store.fetch().catch(() => {})
+  }
+  catch (e: any) {
+    toast.error(e?.response?.data?.error || e?.message || '解绑失败')
+  }
+}
 
 // 轮询/捕获/切换用户后，若用户没在编辑则同步最新配置到表单
 watch(() => store.config, () => {
@@ -664,6 +712,71 @@ function toggleAccountUser(accountId: string, openid: string, checked: boolean) 
         <p class="mt-2 text-xs text-[var(--muted-text)]">
           开启表示该账号的日志推送给此用户。未给任何用户单独开启的账号，将推送给「默认」用户。
         </p>
+      </div>
+    </section>
+
+    <section class="farm-card rounded-lg p-3">
+      <div class="mb-2 flex items-center justify-between gap-2">
+        <div>
+          <h4 class="text-base text-[var(--theme-text)] font-bold">
+            普通用户绑定
+          </h4>
+          <p class="mt-0.5 text-xs text-[var(--muted-text)]">
+            普通用户在自己的设置页绑定 QQ 并配置账号路由；这里可查看与解绑，解绑只影响该用户
+          </p>
+        </div>
+        <BaseButton variant="secondary" size="sm" :loading="bindingsLoading" @click="fetchUserBindings">
+          刷新
+        </BaseButton>
+      </div>
+      <div v-if="!userBindings.length" class="border border-[var(--surface-border)] rounded-lg border-dashed px-3 py-4 text-center text-xs text-[var(--muted-text)]">
+        暂无普通用户绑定 QQ。
+      </div>
+      <div v-else class="space-y-2">
+        <div
+          v-for="binding in userBindings"
+          :key="binding.userId"
+          class="border border-[var(--surface-border)] rounded-lg px-3 py-2"
+        >
+          <div class="flex flex-wrap items-center justify-between gap-2">
+            <div class="text-sm text-[var(--theme-text)] font-medium">
+              {{ binding.username }}
+              <span class="ml-1 text-xs text-[var(--muted-text)]">ID: {{ binding.userId }}</span>
+            </div>
+            <div class="flex flex-wrap gap-1.5">
+              <span
+                v-for="u in binding.users"
+                :key="u.openid"
+                class="inline-flex items-center gap-1 border border-[var(--surface-border)] rounded-full py-0.5 pl-2 pr-1 text-xs text-[var(--theme-text)]"
+              >
+                {{ u.nickname || shortOpenid(u.openid) }}
+                <span
+                  v-if="binding.defaultOpenid === u.openid"
+                  class="rounded bg-[var(--ui-blue-soft)] px-1 text-[10px] text-[var(--ui-blue)]"
+                >默认</span>
+                <button
+                  type="button"
+                  class="h-4 w-4 flex items-center justify-center i-carbon-close text-[var(--muted-text)] hover:text-[var(--ui-danger)]"
+                  :title="`解绑 ${u.nickname || shortOpenid(u.openid)}`"
+                  @click="handleAdminUnbindUser(binding, u.openid)"
+                />
+              </span>
+            </div>
+          </div>
+          <div v-if="binding.accounts?.length" class="mt-1.5 grid grid-cols-1 gap-1 sm:grid-cols-2">
+            <div
+              v-for="account in binding.accounts"
+              :key="account.id"
+              class="flex items-center justify-between gap-2 rounded-md bg-[var(--surface-2)] px-2 py-1 text-xs"
+            >
+              <span class="truncate text-[var(--muted-text)]">{{ account.name }}</span>
+              <span class="shrink-0 text-[var(--theme-text)]">{{ bindingRouteText(binding, account) }}</span>
+            </div>
+          </div>
+          <p v-else class="mt-1 text-xs text-[var(--muted-text)]">
+            尚未单独配置账号路由，账号通知默认推送给默认 QQ。
+          </p>
+        </div>
       </div>
     </section>
 
