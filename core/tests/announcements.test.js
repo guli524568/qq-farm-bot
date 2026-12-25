@@ -61,27 +61,43 @@ test('公告模型：发布、校验并持久化到 announcements.json，历史�
     assert.equal(first.data.content, '欢迎使用面板');
     assert.equal(first.data.createdBy, 'admin');
     assert.equal(first.data.createdByName, '管理员');
+    assert.equal(first.data.loginPopup, false, '未勾选登录弹窗的公告默认不弹');
     assert.ok(first.data.createdAt > 0);
 
     await new Promise(resolve => setTimeout(resolve, 5));
     const second = announcements.createAnnouncement({
-        title: '维护通知', content: '今晚 23:00 维护', createdBy: 'admin2', createdByName: '超管',
+        title: '维护通知', content: '今晚 23:00 维护', createdBy: 'admin2', createdByName: '超管', loginPopup: true,
     });
     assert.equal(second.ok, true);
+    assert.equal(second.data.loginPopup, true);
 
     const list = announcements.getAnnouncements();
     assert.equal(list.length, 2);
     assert.deepEqual(list.map(item => item.id), [second.data.id, first.data.id]);
+    assert.equal(list[0].loginPopup, true);
+    assert.equal(list[1].loginPopup, false);
 
     const saved = JSON.parse(fs.readFileSync(DATA_FILE, 'utf8'));
     assert.equal(saved.announcements.length, 2);
     assert.equal(saved.announcements[0].title, '维护通知');
+    assert.equal(saved.announcements[0].loginPopup, true);
 
     // 校验失败不写入
     assert.equal(announcements.createAnnouncement({ content: '   ' }).ok, false);
     assert.equal(announcements.createAnnouncement({ content: 'x'.repeat(announcements.MAX_CONTENT_LENGTH + 1) }).ok, false);
     assert.equal(announcements.createAnnouncement({ title: 'x'.repeat(announcements.MAX_TITLE_LENGTH + 1), content: '内容' }).ok, false);
     assert.equal(announcements.getAnnouncements().length, 2);
+
+    // 旧数据没有 loginPopup 字段时归一为 false，字符串等非布尔值也不会误开启弹窗。
+    fs.writeFileSync(DATA_FILE, JSON.stringify({ announcements: [
+        { id: 'legacy', title: '旧公告', content: '旧数据', createdAt: 1 },
+        { id: 'truthy', title: '非布尔', content: '字符串', createdAt: 2, loginPopup: 'yes' },
+    ] }));
+    const legacy = announcements.getAnnouncements();
+    assert.equal(legacy.length, 2);
+    assert.equal(legacy[0].loginPopup, false);
+    assert.equal(legacy[1].loginPopup, false);
+    resetStore();
 });
 
 test('公告接口：普通用户可读历史，但发布被 403 拒绝', async () => {
@@ -115,18 +131,20 @@ test('公告接口：管理员发布成功并可被所有登录用户读取', as
 
     const created = await postAnnouncement(routes, makeReq({
         authUser: { userId: 'admin', username: 'admin', role: 'admin' },
-        body: { title: '活动通知', content: '今晚开启新活动' },
+        body: { title: '活动通知', content: '今晚开启新活动', loginPopup: true },
     }));
     assert.equal(created.statusCode, 201);
     assert.equal(created.body.ok, true);
     assert.equal(created.body.data.title, '活动通知');
     assert.equal(created.body.data.createdByName, 'admin');
+    assert.equal(created.body.data.loginPopup, true);
 
     const readRes = makeRes();
     await routes.get('GET /api/announcements')[0](makeReq(), readRes);
     assert.equal(readRes.body.ok, true);
     assert.equal(readRes.body.data.length, 1);
     assert.equal(readRes.body.data[0].content, '今晚开启新活动');
+    assert.equal(readRes.body.data[0].loginPopup, true);
 
     const invalid = await postAnnouncement(routes, makeReq({
         authUser: { userId: 'admin', username: 'admin', role: 'admin' },

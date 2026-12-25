@@ -4,6 +4,7 @@ import { NModal } from 'naive-ui/es/modal'
 import { computed, onBeforeUnmount, onMounted, reactive, ref } from 'vue'
 import BaseButton from '@/components/ui/BaseButton.vue'
 import BaseInput from '@/components/ui/BaseInput.vue'
+import BaseSwitch from '@/components/ui/BaseSwitch.vue'
 import BaseTextarea from '@/components/ui/BaseTextarea.vue'
 import { useAnnouncementStore } from '@/stores/announcement'
 import { useToastStore } from '@/stores/toast'
@@ -14,10 +15,11 @@ const toast = useToastStore()
 const userStore = useUserStore()
 
 const showModal = ref(false)
+const minimized = ref(false)
 const publishing = ref(false)
 const formError = ref('')
 const formNotice = ref('')
-const form = reactive({ title: '', content: '' })
+const form = reactive({ title: '', content: '', loginPopup: false })
 let pollTimer: ReturnType<typeof setInterval> | null = null
 
 const isAdmin = computed(() => userStore.isAdmin)
@@ -37,6 +39,7 @@ function formatTime(value?: number): string {
 async function openModal() {
   formError.value = ''
   formNotice.value = ''
+  minimized.value = false
   showModal.value = true
   await announcementStore.fetchAnnouncements()
   if (!announcementStore.error)
@@ -47,10 +50,23 @@ function closeModal() {
   if (publishing.value)
     return
   showModal.value = false
+  minimized.value = false
+}
+
+function minimizeModal() {
+  if (publishing.value)
+    return
+  minimized.value = true
+  showModal.value = false
+}
+
+function restoreModal() {
+  minimized.value = false
+  showModal.value = true
 }
 
 function onModalShowChange(value: boolean) {
-  if (!value)
+  if (!value && !minimized.value)
     closeModal()
 }
 
@@ -67,9 +83,10 @@ async function publish() {
   }
   publishing.value = true
   try {
-    await announcementStore.publishAnnouncement({ title, content })
+    await announcementStore.publishAnnouncement({ title, content, loginPopup: form.loginPopup })
     form.title = ''
     form.content = ''
+    form.loginPopup = false
     formNotice.value = '公告已发布'
     toast.success('公告已发布')
   }
@@ -122,6 +139,18 @@ onBeforeUnmount(() => {
         :closable="!publishing"
         @close="closeModal"
       >
+        <template #header-extra>
+          <button
+            type="button"
+            class="announcement-minimize"
+            aria-label="缩小公告"
+            :disabled="publishing"
+            @click="minimizeModal"
+          >
+            <span class="i-carbon-minimize" aria-hidden="true" />
+            缩小
+          </button>
+        </template>
         <div class="announcement-body">
           <div v-if="!isAdmin" class="announcement-role-hint">
             历史公告记录 · 仅管理员可以发布公告
@@ -155,6 +184,17 @@ onBeforeUnmount(() => {
               :maxlength="5000"
               :disabled="publishing"
             />
+            <div class="announcement-login-option">
+              <div class="announcement-login-option-copy">
+                <p class="announcement-login-option-title">
+                  登录后弹窗提醒
+                </p>
+                <p class="announcement-login-option-desc">
+                  开启后，用户登录进入界面时会自动弹出这条公告；用户可选择“今日不再提示”。
+                </p>
+              </div>
+              <BaseSwitch v-model="form.loginPopup" :disabled="publishing" label="弹窗提醒" />
+            </div>
             <div class="announcement-composer-footer">
               <span class="announcement-composer-count">{{ form.content.length }}/5000</span>
               <BaseButton variant="primary" size="sm" :loading="publishing" :disabled="!canPublish" @click="publish">
@@ -200,6 +240,7 @@ onBeforeUnmount(() => {
                   <h4 class="announcement-item-title">
                     {{ item.title }}
                     <span v-if="index === 0" class="announcement-latest">最新</span>
+                    <span v-if="item.loginPopup" class="announcement-login-flag">登录弹窗</span>
                   </h4>
                   <time v-if="item.createdAt" class="announcement-time" :datetime="new Date(item.createdAt).toISOString()">
                     {{ formatTime(item.createdAt) }}
@@ -221,6 +262,21 @@ onBeforeUnmount(() => {
         </div>
       </NCard>
     </NModal>
+
+    <Teleport to="body">
+      <button
+        v-if="minimized"
+        type="button"
+        class="announcement-restore"
+        aria-label="展开公告"
+        @click="restoreModal"
+      >
+        <span class="i-carbon-notification" aria-hidden="true" />
+        <span>公告</span>
+        <span v-if="announcementStore.hasUnread" class="announcement-restore-dot" aria-hidden="true" />
+        <span class="i-carbon-maximize announcement-restore-icon" aria-hidden="true" />
+      </button>
+    </Teleport>
   </div>
 </template>
 
@@ -267,18 +323,117 @@ onBeforeUnmount(() => {
 }
 .announcement-card {
   width: min(680px, calc(100vw - 32px));
+  max-height: min(86vh, 760px);
   max-height: min(86dvh, 760px);
   display: flex;
   flex-direction: column;
+  overflow: hidden;
+  box-sizing: border-box;
 }
 .announcement-card > :deep(.n-card__header) {
   flex: none;
+  align-items: center;
+  gap: 8px;
 }
 .announcement-card > :deep(.n-card__content) {
+  flex: 1 1 auto;
   min-height: 0;
   overflow-y: auto;
   overscroll-behavior: contain;
   padding-top: 8px;
+}
+.announcement-card :deep(.n-card-header__extra) {
+  display: inline-flex;
+  align-items: center;
+}
+.announcement-minimize {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  height: 28px;
+  padding: 0 10px;
+  border: 1px solid var(--surface-border);
+  border-radius: 999px;
+  color: var(--muted-text);
+  background: var(--surface-2);
+  font-size: var(--text-caption, 12px);
+  cursor: pointer;
+  transition:
+    color 150ms,
+    border-color 150ms,
+    background 150ms;
+}
+.announcement-minimize:hover:not(:disabled),
+.announcement-minimize:focus-visible {
+  color: var(--theme-primary);
+  border-color: var(--theme-primary);
+  background: var(--surface-1);
+}
+.announcement-minimize:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
+}
+.announcement-login-option {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 10px 12px;
+  border: 1px solid var(--surface-border);
+  border-radius: 10px;
+  background: var(--surface-1);
+}
+.announcement-login-option-copy {
+  min-width: 0;
+}
+.announcement-login-option-title {
+  margin: 0;
+  color: var(--theme-text);
+  font-size: var(--text-footnote, 13px);
+  font-weight: 600;
+}
+.announcement-login-option-desc {
+  margin: 3px 0 0;
+  color: var(--muted-text);
+  font-size: var(--text-caption, 12px);
+  line-height: 1.5;
+}
+.announcement-login-option :deep(.base-switch) {
+  flex: none;
+}
+.announcement-restore {
+  position: fixed;
+  right: 20px;
+  bottom: 20px;
+  z-index: 1200;
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  height: 42px;
+  padding: 0 14px;
+  border: 1px solid var(--surface-border);
+  border-radius: 999px;
+  color: var(--theme-text);
+  background: var(--surface-1);
+  box-shadow: var(--surface-shadow);
+  font-size: var(--text-footnote, 13px);
+  font-weight: 600;
+  cursor: pointer;
+}
+.announcement-restore:hover,
+.announcement-restore:focus-visible {
+  color: var(--theme-primary);
+  border-color: var(--theme-primary);
+}
+.announcement-restore-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--ui-danger);
+}
+.announcement-restore-icon {
+  color: var(--muted-text);
+  font-size: 15px;
 }
 .announcement-body {
   display: flex;
@@ -432,6 +587,14 @@ onBeforeUnmount(() => {
   font-size: var(--text-caption, 12px);
   font-weight: 500;
 }
+.announcement-login-flag {
+  padding: 1px 5px;
+  border-radius: 4px;
+  color: var(--ui-warning, #b07a32);
+  background: var(--ui-warning-soft, #fbf2e3);
+  font-size: var(--text-caption, 12px);
+  font-weight: 500;
+}
 .announcement-time {
   flex: none;
   color: var(--muted-text);
@@ -453,6 +616,12 @@ onBeforeUnmount(() => {
   color: var(--muted-text);
   font-size: var(--text-caption, 12px);
 }
+@media (max-width: 1023px) {
+  .announcement-restore {
+    right: 12px;
+    bottom: calc(76px + env(safe-area-inset-bottom, 0px));
+  }
+}
 @media (max-width: 639px) {
   .announcement-trigger {
     width: 36px;
@@ -461,6 +630,10 @@ onBeforeUnmount(() => {
   .announcement-item-head {
     flex-direction: column;
     gap: 4px;
+  }
+  .announcement-login-option {
+    align-items: flex-start;
+    flex-direction: column;
   }
 }
 </style>

@@ -84,6 +84,7 @@ const INPUT_SURFACE = [
     // 公告发布：标题/内容均为文本，由公告模型裁剪长度并校验内容非空（仅管理员可写）。
     ['announcement-routes.ts', 'content', 'body', 'text', 'service', ['src/models/store/announcements.ts', 'MAX_CONTENT_LENGTH']],
     ['announcement-routes.ts', 'title', 'body', 'text', 'service', ['src/models/store/announcements.ts', 'MAX_TITLE_LENGTH']],
+    ['announcement-routes.ts', 'loginPopup', 'body', 'bool', 'route'],
     // 账号与日志查询：全是文本过滤条件、账号引用或布尔开关。
     ['account-routes.ts', 'accountId', 'query', 'text', 'route'],
     ['account-routes.ts', 'event', 'query', 'text', 'route'],

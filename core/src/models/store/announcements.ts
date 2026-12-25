@@ -42,6 +42,7 @@ function normalizeAnnouncements(input: any): any[] {
             createdAt: Number.isFinite(createdAt) && createdAt > 0 ? Math.floor(createdAt) : 0,
             createdBy: String(row.createdBy || '').trim(),
             createdByName: String(row.createdByName || '').trim(),
+            loginPopup: row.loginPopup === true,
         });
     }
     return out.sort((a, b) => b.createdAt - a.createdAt || b.id.localeCompare(a.id));
@@ -84,6 +85,7 @@ function createAnnouncement(input: any = {}): any {
     if (title.length > MAX_TITLE_LENGTH) return { ok: false, error: `公告标题不能超过 ${MAX_TITLE_LENGTH} 个字符` };
     if (content.length > MAX_CONTENT_LENGTH) return { ok: false, error: `公告内容不能超过 ${MAX_CONTENT_LENGTH} 个字符` };
     const now = Date.now();
+    const loginPopup = input?.loginPopup === true;
     const record = {
         id: `ann_${now}_${crypto.randomBytes(4).toString('hex')}`,
         title,
@@ -91,6 +93,7 @@ function createAnnouncement(input: any = {}): any {
         createdAt: now,
         createdBy: String(input?.createdBy || '').trim(),
         createdByName: String(input?.createdByName || '').trim(),
+        loginPopup,
     };
     const existing = readAnnouncements();
     writeAnnouncements([record, ...existing]);

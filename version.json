@@ -1,12 +1,20 @@
 {
   "major": 3,
-  "minor": 73,
+  "minor": 75,
   "patch": 0,
-  "build": 572,
-  "version": "3.73.0",
-  "updatedAt": "2026-12-25T03:30:39.995Z",
-  "lastCommit": "f33aa141",
+  "build": 573,
+  "version": "3.75.0",
+  "updatedAt": "2026-12-25T04:33:28.671Z",
+  "lastCommit": "f331df6d",
   "history": [
+    {
+      "version": "3.75.0",
+      "build": 573,
+      "date": "2026-12-25",
+      "summary": "修复普通用户设置页权限提示，优化公告弹窗并新增登录公告提醒",
+      "commit": "f331df6d",
+      "type": "minor"
+    },
     {
       "version": "3.73.0",
       "build": 572,

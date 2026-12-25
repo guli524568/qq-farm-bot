@@ -28,6 +28,7 @@ function mountAnnouncementRoutes(app: Application): void {
         const result = announcements.createAnnouncement({
             title: req.body?.title,
             content: req.body?.content,
+            loginPopup: req.body?.loginPopup === true,
             createdBy: authUser.userId || '',
             createdByName: authUser.username || '',
         });

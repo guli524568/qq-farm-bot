@@ -57,9 +57,16 @@ function normalizeTab(value: string): SettingsTab | null {
     return LEGACY_TAB_ALIAS[value]
   return settingsTabKeys.includes(value as SettingsTab) ? value as SettingsTab : null
 }
+// 后端的全局设置、通知渠道、扫码登录配置和版本更新接口仅管理员可访问；
+// 普通用户不展示对应入口，也不能通过旧缓存或外部链接把 activeTab 切过去触发 403。
+const ADMIN_ONLY_TABS: SettingsTab[] = ['notification', 'system-settings', 'system', 'system-update']
+function isTabAllowed(tab: SettingsTab | null): tab is SettingsTab {
+  return !!tab && (userStore.isAdmin || !ADMIN_ONLY_TABS.includes(tab))
+}
 const storedTab = localStorage.getItem('settings-active-tab') || ''
 const queryTab = String(route.query.tab || '')
-const initialTab = normalizeTab(queryTab) || normalizeTab(storedTab) || 'account'
+const requestedTab = normalizeTab(queryTab) || normalizeTab(storedTab) || 'account'
+const initialTab = isTabAllowed(requestedTab) ? requestedTab : 'account'
 const activeTab = ref<SettingsTab>(initialTab)
 const tabsNav = ref<HTMLElement | null>(null)
 const qqBotAnchor = ref<HTMLElement | null>(null)
@@ -76,7 +83,7 @@ watch(activeTab, (newTab) => {
 
 watch(() => route.query.tab, (value) => {
   const nextTab = normalizeTab(String(value || ''))
-  if (nextTab && nextTab !== activeTab.value)
+  if (nextTab && isTabAllowed(nextTab) && nextTab !== activeTab.value)
     activeTab.value = nextTab
 })
 
@@ -91,6 +98,7 @@ const tabs = [
   { key: 'system', label: '连接设备', icon: 'i-carbon-settings-services' },
   { key: 'system-update', label: '版本更新', icon: 'i-carbon-cloud-download' },
 ] as const
+const visibleTabs = computed(() => tabs.filter(tab => isTabAllowed(tab.key)))
 
 async function scrollActiveTabIntoView() {
   await nextTick()
@@ -143,7 +151,8 @@ onMounted(async () => {
   }
   if (currentAccountId.value)
     await loadStrategyData(currentAccountId.value)
-  await Promise.all([loadSystemConfig(), loadDevicePresets()])
+  if (userStore.isAdmin)
+    await Promise.all([loadSystemConfig(), loadDevicePresets()])
   await scrollActiveTabIntoView()
 })
 
@@ -917,7 +926,7 @@ async function handleResetSystemConfig() {
         </div>
         <nav ref="tabsNav" class="settings-categories" aria-label="设置分类">
           <button
-            v-for="tab in tabs"
+            v-for="tab in visibleTabs"
             :key="tab.key"
             :data-settings-tab="tab.key"
             class="settings-category"

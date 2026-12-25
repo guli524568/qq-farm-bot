@@ -10,6 +10,7 @@ export interface Announcement {
   createdAt: number
   createdBy?: string
   createdByName?: string
+  loginPopup: boolean
 }
 
 function normalizeList(raw: unknown): Announcement[] {
@@ -25,8 +26,14 @@ function normalizeList(raw: unknown): Announcement[] {
       createdAt: Number(row.createdAt) || 0,
       createdBy: String(row.createdBy || ''),
       createdByName: String(row.createdByName || ''),
+      loginPopup: row.loginPopup === true,
     }))
     .sort((a: Announcement, b: Announcement) => b.createdAt - a.createdAt || b.id.localeCompare(a.id))
+}
+
+function localDateKey(date = new Date()): string {
+  const pad = (n: number) => String(n).padStart(2, '0')
+  return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}`
 }
 
 export const useAnnouncementStore = defineStore('announcement', () => {
@@ -35,34 +42,50 @@ export const useAnnouncementStore = defineStore('announcement', () => {
   const loaded = ref(false)
   const error = ref('')
   const lastSeenAt = useStorage<number>('announcement_last_seen_at', 0)
+  const loginPopupMutedDate = useStorage<string>('announcement_login_popup_muted_date', '')
+  let fetchPromise: Promise<void> | null = null
 
   const latestAt = computed(() => announcements.value[0]?.createdAt || 0)
   const hasUnread = computed(() => latestAt.value > Number(lastSeenAt.value || 0))
+  const latestLoginPopup = computed(() => announcements.value.find(item => item.loginPopup) || null)
 
-  async function fetchAnnouncements() {
-    if (loading.value)
-      return
-    loading.value = true
-    error.value = ''
-    try {
-      const res = await api.get('/api/announcements', { errorFeedback: 'consumer' })
-      if (res.data?.ok) {
-        announcements.value = normalizeList(res.data.data)
-        loaded.value = true
-      }
-      else {
-        error.value = getApiErrorMessage(res.data, '读取公告失败')
-      }
-    }
-    catch (cause) {
-      error.value = getApiErrorMessage(cause, '读取公告失败')
-    }
-    finally {
-      loading.value = false
-    }
+  function isLoginPopupMutedToday(now = new Date()): boolean {
+    return String(loginPopupMutedDate.value || '') === localDateKey(now)
   }
 
-  async function publishAnnouncement(payload: { title: string, content: string }) {
+  function muteLoginPopupToday(now = new Date()): void {
+    loginPopupMutedDate.value = localDateKey(now)
+  }
+
+  function fetchAnnouncements(): Promise<void> {
+    // 公告按钮与登录弹窗会同时挂载并发起读取：共用在途请求，避免第二个调用被 loading 直接吞掉。
+    if (fetchPromise)
+      return fetchPromise
+    loading.value = true
+    error.value = ''
+    fetchPromise = (async () => {
+      try {
+        const res = await api.get('/api/announcements', { errorFeedback: 'consumer' })
+        if (res.data?.ok) {
+          announcements.value = normalizeList(res.data.data)
+          loaded.value = true
+        }
+        else {
+          error.value = getApiErrorMessage(res.data, '读取公告失败')
+        }
+      }
+      catch (cause) {
+        error.value = getApiErrorMessage(cause, '读取公告失败')
+      }
+      finally {
+        loading.value = false
+        fetchPromise = null
+      }
+    })()
+    return fetchPromise
+  }
+
+  async function publishAnnouncement(payload: { title: string, content: string, loginPopup?: boolean }) {
     const res = await api.post('/api/announcements', payload, { errorFeedback: 'consumer' })
     if (!res.data?.ok)
       throw new Error(getApiErrorMessage(res.data, '发布公告失败'))
@@ -85,7 +108,11 @@ export const useAnnouncementStore = defineStore('announcement', () => {
     loaded,
     error,
     lastSeenAt,
+    loginPopupMutedDate,
     hasUnread,
+    latestLoginPopup,
+    isLoginPopupMutedToday,
+    muteLoginPopupToday,
     fetchAnnouncements,
     publishAnnouncement,
     markAllSeen,

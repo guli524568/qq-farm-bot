@@ -4,6 +4,7 @@ import { storeToRefs } from 'pinia'
 import { computed, nextTick, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import AnnouncementCenter from '@/components/AnnouncementCenter.vue'
+import LoginAnnouncementPopup from '@/components/LoginAnnouncementPopup.vue'
 import Sidebar from '@/components/Sidebar.vue'
 import TopAccountMenu from '@/components/TopAccountMenu.vue'
 import NotchedTabBar from '@/components/ui/NotchedTabBar.vue'
@@ -140,6 +141,7 @@ async function logout() {
       </main>
       <NotchedTabBar />
     </div>
+    <LoginAnnouncementPopup />
   </div>
 </template>
 
