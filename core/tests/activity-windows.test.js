@@ -131,7 +131,7 @@ test('没有 id 的窗口行被跳过', async () => {
     assert.deepEqual(windows.map(row => row.id), ['5']);
 });
 
-test('新活动组只出现在 activities 时补进活动窗口，已有官方窗口不被覆盖', async () => {
+test('新活动组只出现在 activities 时只补顶层活动窗口，已有官方窗口不被覆盖', async () => {
     const aw = load();
     nextWindows = [
         { id: '2026120100', name: '已有活动', begin_time: 10, end_time: 20 },
@@ -155,13 +155,13 @@ test('新活动组只出现在 activities 时补进活动窗口，已有官方�
     const windows = await aw.getActivityWindows();
     const byId = new Map(windows.map(row => [row.id, row]));
     assert.equal(byId.get('2026122200').name, '官方时间表名称', 'activity_windows 已有 ID 时保留原窗口');
-    assert.equal(byId.get('2026122201').name, '雪乡祈愿');
-    assert.equal(byId.get('2026122201').beginTime, 30);
-    assert.equal(byId.get('2026122201').endTime, 60);
-    assert.equal(byId.get('2026122202').name, '有福同享');
     assert.equal(byId.get('2026122300').name, '雪乡围炉');
-    assert.equal(byId.get('2026122301').name, '兑换商店');
-    assert.equal(byId.size, 6);
+    assert.equal(byId.get('2026122300').beginTime, 35);
+    assert.equal(byId.get('2026122300').endTime, 65);
+    assert.equal(byId.has('2026122201'), false, '子活动不单独补进目录');
+    assert.equal(byId.has('2026122202'), false, '子活动不单独补进目录');
+    assert.equal(byId.has('2026122301'), false, '子活动不单独补进目录');
+    assert.equal(byId.size, 3);
 });
 
 test('回包没有任何窗口时抛错，且不把「已加载」标记打开', async () => {

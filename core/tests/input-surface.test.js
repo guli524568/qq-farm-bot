@@ -265,6 +265,8 @@ const INPUT_SURFACE = [
     // policy / action 的整个请求体原样交给 pet-travel.ts 逐项校验（不是逐字段读取，不产生接入点）。
     ['activity-center/pet-travel-routes.ts', 'cursor', 'query', 'int', 'service', ['src/services/activity-center/pet-travel.ts', '日记页码无效']],
     ['activity-center/pet-travel-routes.ts', 'card', 'query', 'int', 'service', ['src/services/activity-center/pet-travel.ts', '请选择本期图册中的明信片']],
+    ['activity-center/winter-wish-routes.ts', 'count', 'body', 'int', 'service', ['src/services/activity-center/winter-wish.ts', 'Number.isInteger(count)']],
+    ['activity-center/winter-wish-routes.ts', 'goodsId', 'body', 'text', 'service', ['src/services/activity-center/winter-wish.ts', '/^[1-9]\\d*$/.test(goodsId)']],
     ['activity-center/weather-routes.ts', 'count', 'body', 'ignored', 'route'],
     ['activity-center/weather-routes.ts', 'friendGid', 'body', 'int', 'service', ['src/services/weather-activity.ts', 'positiveDecimal(friendGidInput']],
     ['activity-center/weather-routes.ts', 'friendGids', 'body', 'int-list', 'service', ['src/services/weather-activity.ts', 'scanFriendGids(friendGidsInput']],

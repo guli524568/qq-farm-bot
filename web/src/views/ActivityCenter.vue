@@ -26,6 +26,7 @@ import QingMeiActivityPage from './activity-center/QingMeiActivityPage.vue'
 import QixiActivityPage from './activity-center/QixiActivityPage.vue'
 import StellarActivityPage from './activity-center/StellarActivityPage.vue'
 import WeatherActivityPage from './activity-center/WeatherActivityPage.vue'
+import WinterWishPage from './activity-center/WinterWishPage.vue'
 import YishuHuanfuActivityPage from './activity-center/YishuHuanfuActivityPage.vue'
 
 import SolarCalendarPage from './SolarCalendar.vue'
@@ -73,10 +74,10 @@ async function openActivity(activity: ActivityDirectoryItemDto, icon = '') {
 }
 
 /** 打开活动或切换账号后，为需要按账号拉取详情的活动重载数据；
- *  milk/wish/happy/pet/solar 页面自带账号监听，自行刷新。 */
+ *  milk/wish/happy/pet/solar/chuanshu/winterwish 页面自带账号监听，自行刷新。 */
 async function loadActivitySideData(key: CenterActivity) {
-  // 川蜀纪行自带 travel store 拉取，不依赖 activityStore.loadDetails。
-  if (['pet', 'wish', 'happy', 'milk', 'muge', 'solar', 'chuanshu'].includes(key))
+  // 川蜀纪行、雪乡围炉自带数据拉取，不依赖 activityStore.loadDetails。
+  if (['pet', 'wish', 'happy', 'milk', 'muge', 'solar', 'chuanshu', 'winterwish'].includes(key))
     return
   const detailsLoaded = await activityStore.loadDetails(accountId(), key as ActivityGameplayKey)
   if (key === 'qixi' && currentAccountId.value) {
@@ -225,6 +226,10 @@ onUnmounted(() => {
   />
   <CharityActivityPage
     v-else-if="selectedActivity === 'charity'"
+    @back="goBack"
+  />
+  <WinterWishPage
+    v-else-if="selectedActivity === 'winterwish'"
     @back="goBack"
   />
   <WeatherActivityPage

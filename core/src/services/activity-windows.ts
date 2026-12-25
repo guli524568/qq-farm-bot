@@ -30,24 +30,16 @@ function decodeActivityWindows(reply: any): ReadonlyMap<string, ActivityWindow> 
     for (const row of rows) {
         addWindow(row?.id, row?.name, row?.begin_time, row?.end_time);
     }
-    // 新版活动（例如雪乡围炉）可能只出现在 activities 活动组里，没有同步进
-    // activity_windows 时间表。目录卡片和历史只读活动中心都依赖这份窗口表，
-    // 因此把 activity_windows 缺失的活动组及子活动按时间补进来；已有时间窗口
-    // 的 ID 仍以官方 activity_windows 为准，不覆盖原值。
-    const visitActivity = (entry: any) => {
-        if (!entry || typeof entry !== 'object') return;
-        const activity = entry.activity || {};
-        addWindow(
-            activity.activity_id,
-            activity.name,
-            activity.begin_time,
-            activity.end_time,
-        );
-        const children = Array.isArray(entry.children) ? entry.children : [];
-        for (const child of children) visitActivity(child);
-    };
+    // 新版活动（例如雪乡围炉）的主活动组可能只出现在 activities 里，没有同步进
+    // activity_windows 时间表。目录卡片依赖这份窗口表，因此仅补入缺失的顶层
+    // 活动组；子活动归属主活动页面，不单独补进目录，避免出现重复入口。
+    // 已有时间窗口的 ID 仍以官方 activity_windows 为准，不覆盖原值。
     const activities = Array.isArray(reply?.activities) ? reply.activities : [];
-    for (const entry of activities) visitActivity(entry);
+    for (const entry of activities) {
+        const activity = entry?.activity;
+        if (!activity || typeof activity !== 'object') continue;
+        addWindow(activity.activity_id, activity.name, activity.begin_time, activity.end_time);
+    }
     return windows;
 }
 

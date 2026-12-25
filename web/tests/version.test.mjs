@@ -276,16 +276,21 @@ test('全量重排起点为 3.0.0，脚本与规则说明共用单一常量', ()
   assert.match(read('docs/CHANGELOG.md'), /以 `v3\.0\.0 · 第 1 次更新` 为起点/)
 })
 
-test('已发布记录都带版本号，提交前允许最新一条待打版本号', () => {
+test('已发布记录都带版本号，测试版待发布修改只记录当前版本第几次修改', () => {
   const changelog = read('docs/CHANGELOG.md')
-  const titles = changelog.split('\n').filter(line => /^###\s/.test(line))
+  const overviewIndex = changelog.indexOf('## 版本总览')
+  const pendingIndex = changelog.indexOf('## 待发布修改（测试版）')
+  const pendingSection = pendingIndex >= 0
+    ? changelog.slice(pendingIndex, overviewIndex > pendingIndex ? overviewIndex : undefined)
+    : ''
+  const pendingTitles = pendingSection.split('\n').filter(line => /^###\s/.test(line))
+  const pendingSet = new Set(pendingTitles)
+  const publishedTitles = changelog.split('\n').filter(line => /^###\s/.test(line) && !pendingSet.has(line))
+  for (const title of pendingTitles)
+    assert.match(title, /^###\s+\d{4}-\d{2}-\d{2}\s*·\s*v\d+\.\d+\.\d+\s*·\s*第 \d+ 次修改\s*·\s*/, `测试版待发布标题格式错误：${title}`)
   const rows = changelog.split('\n').filter(line => /^\| v\d/.test(line))
   const meta = JSON.parse(read('version.json'))
-  const versionedTitle = /^###\s+\d{4}-\d{2}-\d{2}\s*·\s*v\d+\.\d+\.\d+（#\d+）\s*·\s*/
-  // 写更新日志时最新一条还没提交，版本号与总览表行由 prepare-commit-msg hook 在提交时补上。
-  const pendingTitle = titles.length > 0 && !versionedTitle.test(titles[0])
-  const publishedTitles = pendingTitle ? titles.slice(1) : titles
-  assert.ok(titles.length >= 72, '全量重排后的历史记录全部保留')
+  assert.ok(publishedTitles.length >= 72, '全量重排后的历史记录全部保留')
   assert.ok(rows.length >= publishedTitles.length, '版本总览表覆盖全部已发布记录')
   assert.equal(meta.history.length, rows.length, 'history 与总览表行数一致')
 

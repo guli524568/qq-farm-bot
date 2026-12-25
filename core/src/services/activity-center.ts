@@ -21,6 +21,7 @@ const { createQingMeiActivityService } = require('./activity-center/qingmei');
 const { createYishuHuanfuActivityService } = require('./activity-center/yishuhuanfu');
 const { createPetDiaryService } = require('./activity-center/pet-diary');
 const { createTravelService } = require('./activity-center/travel');
+const { createWinterWishActivityService } = require('./activity-center/winter-wish');
 const {
     createEmptyCharityRedFlowerState,
     loadCharityRedFlowerState,
@@ -388,6 +389,8 @@ function buildActivityDirectory(windows: any[], season: any, shop: any, solarTer
         const id = String(window?.id || '').trim();
         if (!id) continue;
         const shareInstance = shareRewardInstances.find(entry => entry.activityId === id);
+        // 分享子活动归属主活动页面，不在活动目录里单独显示卡片，避免同一玩法出现两个入口。
+        if ((shareInstance as any)?.hideInDirectory) continue;
         const placeholder = pendingContent.activities.find(entry => entry.activityIds.includes(id));
         const name = shareInstance?.title || String(window?.name || '').trim() || placeholder?.name || `活动 ${id}`;
         const startTime = Number(window?.beginTime) || 0;
@@ -467,7 +470,7 @@ async function buildActivityCenterSnapshot(shopOverride: any = null) {
         yishuHuanfuShare: yishuHuanfu?.actions?.share || { enabled: false, available: false, availabilityKnown: false },
         yishuHuanfuExchange: yishuHuanfu?.actions?.exchange || { enabled: false, available: false, availabilityKnown: false },
     };
-    const activityWindows = settledValue(activityListResult) || [];
+    const activityWindows = withKnownSeasonalWindows(settledValue(activityListResult) || []);
     return {
         serverTime: getServerTimeSec(),
         activities: buildActivityDirectory(activityWindows, season, shop, solarTerms, constellation, qixi, weather, qingMei, charity, yishuHuanfu),
@@ -694,8 +697,24 @@ async function getActivityGroupDetail(groupIdInput: string, gameSceneIdInput: st
     };
 }
 
+// 雪乡围炉官方活动期：2026-12-24 10:00 — 2027-01-11 00:00（Asia/Shanghai）。
+// 若账号的活动列表尚未下发该活动组，也在活动期内保留主入口，避免入口缺失。
+const WINTER_WISH_SEASON_WINDOW = {
+    id: '2026122200',
+    name: '雪乡围炉',
+    beginTime: 1798077600,
+    endTime: 1799596800,
+};
+
+function withKnownSeasonalWindows(windows: any[]): any[] {
+    const now = getServerTimeSec();
+    if (now < WINTER_WISH_SEASON_WINDOW.beginTime || now >= WINTER_WISH_SEASON_WINDOW.endTime) return windows;
+    if (windows.some(row => String(row?.id || '') === WINTER_WISH_SEASON_WINDOW.id)) return windows;
+    return [...windows, { ...WINTER_WISH_SEASON_WINDOW }];
+}
+
 async function getActivityDirectorySnapshot() {
-    const activityWindows = await getActivityWindows();
+    const activityWindows = withKnownSeasonalWindows(await getActivityWindows());
     return {
         serverTime: getServerTimeSec(),
         activities: buildActivityDirectory(activityWindows, null, null, null, null, null, null, null),
@@ -738,6 +757,8 @@ const yishuHuanfuService = createYishuHuanfuActivityService({
 async function getCurrentYishuHuanfuActivity() {
     return yishuHuanfuService.getCurrentYishuHuanfuActivity();
 }
+
+const winterWishService = createWinterWishActivityService();
 
 const travelService = createTravelService({
     types,
@@ -811,6 +832,9 @@ module.exports = {
     claimCharityRedFlowerDailyGift,
     claimCharityRedFlowerProgressReward,
     getCurrentYishuHuanfuActivity: yishuHuanfuService.getCurrentYishuHuanfuActivity,
+    getWinterWishActivity: winterWishService.getWinterWishActivity,
+    drawWinterWish: winterWishService.drawWinterWish,
+    exchangeWinterWishGoods: winterWishService.exchangeWinterWishGoods,
     claimYishuHuanfuSeeds: yishuHuanfuService.claimYishuHuanfuSeeds,
     sellYishuHuanfuSweetPotato: yishuHuanfuService.sellYishuHuanfuSweetPotato,
     refreshYishuHuanfuQuote: yishuHuanfuService.refreshYishuHuanfuQuote,

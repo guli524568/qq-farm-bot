@@ -1,0 +1,39 @@
+import assert from 'node:assert/strict'
+import { existsSync, readFileSync } from 'node:fs'
+import test from 'node:test'
+
+const read = relative => readFileSync(new URL(relative, import.meta.url), 'utf8')
+
+test('农场活动中心展示雪乡围炉入口并可打开完整玩法页', () => {
+  const activity = read('../src/views/Activity.vue')
+  assert.match(activity, /import WinterWishPage from '\.\/activity-center\/WinterWishPage\.vue'/)
+  assert.match(activity, /activityCenterStore\.refresh/)
+  assert.match(activity, /resolveActivityGameplay\(activity\)\?\.module\.key !== 'winterwish'/)
+  assert.match(activity, /href="#winter-wish"/)
+  assert.match(activity, /雪乡围炉/)
+  assert.match(activity, /<WinterWishPage v-if="showWinterWish" @back="showWinterWish = false" \/>/)
+})
+
+test('活动中心目录与玩法映射接入雪乡围炉', () => {
+  const center = read('../src/views/ActivityCenter.vue')
+  assert.match(center, /import WinterWishPage from '\.\/activity-center\/WinterWishPage\.vue'/)
+  assert.match(center, /selectedActivity === 'winterwish'/)
+  const registry = read('../src/components/activity/gameplays/index.ts')
+  assert.match(registry, /winterWishGameplay/)
+  assert.match(registry, /2026122200/)
+  assert.match(registry, /name\.includes\('雪乡围炉'\)/)
+})
+
+test('雪乡围炉玩法页与官方素材齐全', () => {
+  const page = read('../src/views/activity-center/WinterWishPage.vue')
+  assert.match(page, /\/api\/activity-center\/winter-wish/)
+  assert.match(page, /\/api\/activities\/share-reward\/2026122204\/\$\{action\}/)
+  assert.match(page, /\/api\/activities\/share-reward\/2026122204\/resolve/)
+  for (const asset of [
+    'icon_skinLottery.png',
+    'img_SkinLotteryCoreWinSure_title.png',
+    'img_skinLotteryDraw_bg.png',
+  ]) {
+    assert.ok(existsSync(new URL(`../public/activity-assets/winter-wish/${asset}`, import.meta.url)), `缺少雪乡素材 ${asset}`)
+  }
+})

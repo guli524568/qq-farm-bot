@@ -17,10 +17,10 @@ test('QQ and WeChat versions can be configured independently', () => {
     try {
         CONFIG.clientVersion = '';
         CONFIG.wxClientVersion = '';
-        // 2026-12-20 起 QQ 与微信统一为 1.18.2.25_20261218；
+        // 2026-12-25 起 QQ 与微信统一为 1.18.3.29_20261223；
         // 仍逐平台断言「取的是自己那一个常量」。
-        assert.equal(DEFAULT_WX_CLIENT_VERSION, '1.18.2.25_20261218');
-        assert.equal(DEFAULT_CLIENT_VERSION, '1.18.2.25_20261218');
+        assert.equal(DEFAULT_WX_CLIENT_VERSION, '1.18.3.29_20261223');
+        assert.equal(DEFAULT_CLIENT_VERSION, '1.18.3.29_20261223');
         for (const platform of ['qq', 'wx', 'wechat']) {
             CONFIG.platform = platform;
             const expected = platform === 'qq' ? DEFAULT_CLIENT_VERSION : DEFAULT_WX_CLIENT_VERSION;
@@ -331,3 +331,4 @@ test('kickout and close snapshots preserve diagnostics before cleanup', async ()
     assert.ok(closed.diagnostics.connectionAgeMs >= 1000);
     assert.equal(destroyed, true);
 });
+

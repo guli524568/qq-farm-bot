@@ -71,12 +71,11 @@ test('heartbeat request body reproduces the official capture byte for byte', asy
 });
 
 test('default client version has a release timestamp', () => {
-    // 2026-12-20 QQ 与微信统一为 1.18.2.25_20261218（updatedAt 1797604560000）。
-    // 旧基线（1.17.x / 1.18.0.x / 1.18.1.14）已过期，连上去会被回「Code 或版本不符」。
-    assert.equal(DEFAULT_CLIENT_VERSION, '1.18.2.25_20261218');
-    assert.equal(DEFAULT_CLIENT_VERSION_UPDATED_AT, 1797604560000);
-    assert.equal(DEFAULT_WX_CLIENT_VERSION, '1.18.2.25_20261218');
-    assert.equal(DEFAULT_WX_CLIENT_VERSION_UPDATED_AT, 1797604560000);
+    // 2026-12-25 QQ 与微信统一为 1.18.3.29_20261223（updatedAt 1798164000000）。
+    assert.equal(DEFAULT_CLIENT_VERSION, '1.18.3.29_20261223');
+    assert.equal(DEFAULT_CLIENT_VERSION_UPDATED_AT, 1798164000000);
+    assert.equal(DEFAULT_WX_CLIENT_VERSION, '1.18.3.29_20261223');
+    assert.equal(DEFAULT_WX_CLIENT_VERSION_UPDATED_AT, 1798164000000);
 });
 
 test('newer timestamp wins when resolving the client version', () => {
@@ -203,3 +202,4 @@ test('undispatchable requests are reported once per throttle window', () => {
     assert.equal(shouldLogRequestPressure(queue, 20000, 20000 - REQUEST_PRESSURE_LOG_INTERVAL_MS), true);
     assert.equal(shouldLogRequestPressure(queue, 20000, 20001 - REQUEST_PRESSURE_LOG_INTERVAL_MS), false);
 });
+
