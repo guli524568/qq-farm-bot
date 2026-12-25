@@ -7,9 +7,11 @@ import RemarkModal from '@/components/RemarkModal.vue'
 import { beginAccountSwitch } from '@/composables/useAccountSwitchScroll'
 import { getPlatformClass, getPlatformLabel, useAccountStore } from '@/stores/account'
 import { useStatusStore } from '@/stores/status'
+import { useUserStore } from '@/stores/user'
 
 const accountStore = useAccountStore()
 const statusStore = useStatusStore()
+const userStore = useUserStore()
 const { accounts, currentAccount } = storeToRefs(accountStore)
 const { status } = storeToRefs(statusStore)
 
@@ -39,6 +41,8 @@ onMounted(() => {
   window.addEventListener('scroll', onScroll, true)
   window.addEventListener('resize', onResize)
   accountStore.fetchAccounts()
+  if (!userStore.userInfo)
+    void userStore.fetchUserInfo()
 })
 
 onBeforeUnmount(() => {
@@ -123,6 +127,12 @@ function avatarInitial(acc?: Account | null) {
   return accountDisplayName(acc).replace(/[()（）\s]/g, '').slice(0, 1) || '账'
 }
 
+// 管理员登录账号优先显示：右上角头像优先展示管理员登录身份，下拉菜单顶部也先列出登录账号。
+const loginAccountName = computed(() => cleanText(userStore.username) || '未登录')
+const loginAccountInitial = computed(() => loginAccountName.value.replace(/[()（）\s]/g, '').slice(0, 1) || '管')
+const showLoginIdentity = computed(() => userStore.isAdmin && loginAccountName.value !== '未登录')
+const loginRoleLabel = computed(() => userStore.isAdmin ? '管理员' : '普通用户')
+
 const displayName = computed(() => accountDisplayName(currentAccount.value))
 const currentAvatarSrc = computed(() => avatarSource(currentAccount.value))
 const currentSubtitle = computed(() => accountSubtitle(currentAccount.value))
@@ -132,7 +142,10 @@ const isConnected = computed(() => !!status.value?.connection?.connected)
 
 /** 顶栏只剩头像，名称、平台、uin 与连接状态放进悬停提示。 */
 const triggerTitle = computed(() => {
-  const parts = [displayName.value]
+  const parts = []
+  if (showLoginIdentity.value)
+    parts.push(`管理员：${loginAccountName.value}`)
+  parts.push(displayName.value)
   if (platform.value)
     parts.push(platform.value)
   if (currentSubtitle.value)
@@ -275,6 +288,7 @@ async function handleAccountSaved() {
       ref="trigger"
       type="button"
       class="account-avatar-button"
+      :class="{ 'is-admin': showLoginIdentity }"
       :aria-expanded="showAccountDropdown"
       :aria-controls="dropdownId"
       aria-haspopup="menu"
@@ -285,8 +299,11 @@ async function handleAccountSaved() {
       @keydown.arrow-up.prevent="openDropdown(-1)"
       @click="toggleDropdown"
     >
+      <span v-if="showLoginIdentity" class="account-avatar-initial account-avatar-initial--admin">
+        {{ loginAccountInitial }}
+      </span>
       <img
-        v-if="shouldShowAvatar(currentAccount)"
+        v-else-if="shouldShowAvatar(currentAccount)"
         :src="currentAvatarSrc"
         :alt="displayName"
         class="account-avatar-image"
@@ -326,6 +343,26 @@ async function handleAccountSaved() {
             @keydown="onMenuKeydown"
             @focusout="onMenuFocusout"
           >
+            <div class="account-menu-login account-menu-stagger" role="none" :style="{ '--i': 0 }">
+              <span class="account-menu-avatar">
+                <span class="account-avatar-initial account-avatar-initial--admin">{{ loginAccountInitial }}</span>
+              </span>
+              <span class="account-menu-text">
+                <span class="account-menu-name">{{ loginAccountName }}</span>
+                <span class="account-menu-sub">
+                  <span
+                    class="account-menu-badge account-menu-role-badge"
+                    :class="{ 'is-admin': userStore.isAdmin }"
+                  >
+                    {{ loginRoleLabel }}
+                  </span>
+                  <span>{{ userStore.isAdmin ? '管理员登录账号' : '登录账号' }}</span>
+                </span>
+              </span>
+            </div>
+
+            <div class="account-menu-divider account-menu-stagger" role="separator" :style="{ '--i': 0 }" />
+
             <div class="account-menu-list custom-scrollbar" role="none">
               <template v-if="accounts.length > 0">
                 <div
@@ -333,7 +370,7 @@ async function handleAccountSaved() {
                   :key="acc.id || acc.uin"
                   class="account-menu-row account-menu-stagger"
                   role="none"
-                  :style="{ '--i': index }"
+                  :style="{ '--i': index + 1 }"
                 >
                   <button
                     type="button"
@@ -393,7 +430,7 @@ async function handleAccountSaved() {
             <div
               class="account-menu-divider account-menu-stagger"
               role="separator"
-              :style="{ '--i': accounts.length }"
+              :style="{ '--i': accounts.length + 1 }"
             />
 
             <div class="account-menu-footer" role="none">
@@ -491,6 +528,13 @@ async function handleAccountSaved() {
   font-size: var(--text-subhead, 15px);
   font-weight: 600;
 }
+.account-avatar-button.is-admin {
+  background: color-mix(in srgb, var(--theme-primary) 16%, var(--surface-2));
+}
+.account-avatar-initial--admin {
+  color: var(--theme-primary);
+  font-weight: 700;
+}
 .account-status-dot {
   position: absolute;
   left: 50%;
@@ -561,6 +605,22 @@ async function handleAccountSaved() {
     inset 0 0 0 1px var(--surface-border),
     var(--surface-shadow);
   overflow-y: auto;
+}
+.account-menu-login {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 7px 10px 8px;
+  border-radius: 10px;
+  background: color-mix(in srgb, var(--theme-primary) 8%, transparent);
+}
+.account-menu-role-badge {
+  color: var(--muted-text);
+  background: var(--surface-3);
+}
+.account-menu-role-badge.is-admin {
+  color: var(--theme-primary);
+  background: color-mix(in srgb, var(--theme-primary) 14%, transparent);
 }
 .account-menu-list {
   max-height: 288px;

@@ -2,6 +2,37 @@ export {};
 const { parseStealerGids } = require('./farm/stealers');
 const RETRY_MS = 30_000;
 const MAX_MESSAGE_AGE_MS = 30_000;
+// ready 通知去重只是为了避免每轮巡田都刷同一条。若大号当时不在线，
+// 消息在主进程侧会被静默丢弃；没有定时重发，小号会一直等一个永远不会来的回执。
+// 因此同一批地块最多压制 2 分钟，之后必须重发一次给当前在线的大号。
+const NOTICE_RESEND_MS = 120_000;
+
+/**
+ * 大小号联动期间，小号禁止当普通好友去偷的大号 GID 集合。
+ *
+ * worker 进程按账号独立，所以这个模块级集合天然按账号隔离。两个注入来源：
+ *   - master 随 config 下发 protectedFriendGids（确定知道关联关系）；
+ *   - 小号收到 linked_harvest_actor 回执时用 mainGid 本地兜底（覆盖下发时序）。
+ * friend scheduler 构建黑名单时合并这里，避免小号把大号当好友偷。
+ */
+const protectedGids = new Set<string>();
+
+function rememberProtectedGid(gid: unknown): boolean {
+    const text = String(gid ?? '').trim();
+    if (!/^\d+$/.test(text) || Number(text) <= 0) return false;
+    protectedGids.add(text);
+    return true;
+}
+
+function setProtectedGids(gids: unknown): void {
+    protectedGids.clear();
+    if (Array.isArray(gids)) for (const gid of gids) rememberProtectedGid(gid);
+}
+
+/** 给好友巡查黑名单用的数值 GID 列表。 */
+function getProtectedGids(): number[] {
+    return [...protectedGids].map(Number).filter(Number.isFinite);
+}
 
 function positiveId(value: unknown): boolean {
     return Number.isSafeInteger(Number(value)) && Number(value) > 0;
@@ -44,29 +75,35 @@ function isWorkerAlive(worker: any): boolean {
     return true;
 }
 
-function relayLinkedHarvest(sourceId: string, message: any, workers: Record<string, any>): boolean {
+function relayLinkedHarvest(sourceId: string, message: any, workers: Record<string, any>, diag?: (reason: string) => void): boolean {
+    const drop = (reason: string): boolean => { if (diag) diag(reason); return false; };
     const ready = message?.type === 'linked_harvest_ready';
     const actor = message?.type === 'linked_harvest_actor';
-    if ((!ready && !actor) || !isFresh(message) || !positiveId(message.smallGid)) return false;
+    if (!ready && !actor) return drop('bad type');
+    if (!isFresh(message)) return drop(`stale at=${message?.at} now=${Date.now()}`);
+    if (!positiveId(message.smallGid)) return drop('bad smallGid');
     const smallId = String(ready ? sourceId : message.smallId || '');
     const mainId = String(ready ? message.mainId || '' : sourceId);
-    if (!isCurrentLink(smallId, mainId, String(message.linkId || ''))) return false;
+    if (!isCurrentLink(smallId, mainId, String(message.linkId || ''))) return drop(`link mismatch ${smallId}->${mainId} ${message.linkId}`);
     const source = workers[String(sourceId)];
     const targetId = ready ? mainId : smallId;
     const target = workers[targetId];
-    if (!isWorkerAlive(source) || !isWorkerAlive(target)) return false;
-    if (Number(message.at) < Number(source.startedAt || 0)) return false;
-    if (String(message.sourceEpoch || '') !== String(source.sessionEpoch || '')) return false;
+    if (!isWorkerAlive(source)) return drop(`source ${sourceId} dead`);
+    if (!isWorkerAlive(target)) return drop(`target ${targetId} dead`);
+    if (Number(message.at) < Number(source.startedAt || 0)) return drop('message before worker start');
+    if (String(message.sourceEpoch || '') !== String(source.sessionEpoch || '')) return drop(`epoch ${message.sourceEpoch} != ${source.sessionEpoch}`);
     const liveGid = source.status?.status?.gid || source.status?.userState?.gid;
     const expectedGid = ready ? message.smallGid : message.mainGid;
-    if (!positiveId(liveGid) || String(liveGid) !== String(expectedGid)) return false;
+    if (!positiveId(liveGid) || String(liveGid) !== String(expectedGid)) return drop(`gid ${liveGid} != ${expectedGid}`);
     const link = require('../models/store').getHarvestLink(smallId);
-    if (!link || link.linkId !== message.linkId || String(link.mainAccountId) !== mainId) return false;
+    if (!link || link.linkId !== message.linkId || String(link.mainAccountId) !== mainId) return drop('link re-read mismatch');
     const accounts = require('../models/store').getAccounts().accounts || [];
     const accountById = (id: string) => accounts.find((row: any) => String(row.id) === id);
     const smallAccount = accountById(smallId);
     const mainAccount = accountById(mainId);
-    if (!smallAccount || !mainAccount || smallAccount.autoLogin === false || mainAccount.autoLogin === false) return false;
+    if (!smallAccount || !mainAccount || smallAccount.autoLogin === false || mainAccount.autoLogin === false) return drop('account missing / autoLogin=false');
+    // 多用户隔离：联动只能发生在同一面板用户的账号之间，防止历史脏数据或跨用户误关联。
+    if (String(smallAccount.ownerId || '').trim() !== String(mainAccount.ownerId || '').trim()) return drop('owner mismatch');
     const forwarded = {
         ...message,
         smallId,
@@ -78,17 +115,51 @@ function relayLinkedHarvest(sourceId: string, message: any, workers: Record<stri
     try {
         target.process.send(forwarded);
         return true;
-    } catch {
-        return false;
+    } catch (error: any) {
+        return drop(`send failed: ${String(error?.message || error)}`);
+    }
+}
+
+/** 返回拒绝原因；返回 null 表示这条消息确实发给当前这一代的我。 */
+function checkDelivery(message: any, accountId: string, now = Date.now()): string | null {
+    if (!isFresh(message, now)) return `stale at=${message?.at} now=${now}`;
+    if (String(message.targetEpoch || '') !== String(process.env.FARM_SESSION_EPOCH || '')) {
+        return `targetEpoch ${message.targetEpoch || ''} != ${process.env.FARM_SESSION_EPOCH || ''}`;
+    }
+    if (String(message.smallId || '') !== String(accountId)) return `smallId ${message.smallId} != ${accountId}`;
+    try {
+        const accounts = require('../models/store').getAccounts().accounts || [];
+        const link = require('../models/store').getHarvestLink(accountId);
+        if (!link || link.linkId !== message.linkId || String(link.mainAccountId || '') !== String(message.mainId || '')) {
+            return `link mismatch ${link?.linkId} != ${message.linkId}`;
+        }
+        for (const [id, generation] of [[message.smallId, message.smallGeneration], [message.mainId, message.mainGeneration]]) {
+            const match = accounts.some((row: any) => String(row.id) === String(id) && row.autoLogin !== false
+                && String(row.sessionGeneration || '') === String(generation || ''));
+            if (!match) return `generation mismatch ${id}: ${generation || ''}`;
+        }
+        return null;
+    } catch (error: any) {
+        return `delivery error: ${String(error?.message || error)}`;
     }
 }
 
 function currentDelivery(message: any, accountId: string, now = Date.now()): boolean {
+    return checkDelivery(message, accountId, now) === null;
+}
+
+/**
+ * 大号侧校验「这条成熟通知确实是发给当前这一代我的」。
+ *
+ * 与 currentDelivery（小号收回执）方向相反：这里核对的是 mainId === accountId。
+ * 上游 worker.ts 调 currentDelivery 时漏传 accountId 会导致大号侧永远拒收。
+ */
+function currentReadyDelivery(message: any, accountId: string, now = Date.now()): boolean {
     if (!isFresh(message, now) || String(message.targetEpoch || '') !== String(process.env.FARM_SESSION_EPOCH || '')) return false;
-    if (String(message.smallId || '') !== String(accountId)) return false;
+    if (String(message.mainId || '') !== String(accountId)) return false;
     try {
         const accounts = require('../models/store').getAccounts().accounts || [];
-        const link = require('../models/store').getHarvestLink(accountId);
+        const link = require('../models/store').getHarvestLink(message.smallId);
         if (!link || link.linkId !== message.linkId || String(link.mainAccountId || '') !== String(message.mainId || '')) return false;
         return [[message.smallId, message.smallGeneration], [message.mainId, message.mainGeneration]].every(([id, generation]) =>
             accounts.some((row: any) => String(row.id) === String(id) && row.autoLogin !== false
@@ -98,27 +169,40 @@ function currentDelivery(message: any, accountId: string, now = Date.now()): boo
     }
 }
 
-function createLinkedHarvest({ getLink = (id: string) => require('../models/store').getHarvestLink(id), now = () => Date.now(), send = (message: any) => sendToMaster(message) } = {}) {
+function createLinkedHarvest(deps: {
+    getLink?: (id: string) => any;
+    now?: () => number;
+    send?: (message: any) => void;
+    diag?: (reason: string, waitingIds: number[]) => void;
+} = {}) {
+    const getLink = deps.getLink || ((id: string) => require('../models/store').getHarvestLink(id));
+    const now = deps.now || (() => Date.now());
+    let send = deps.send || ((message: any) => sendToMaster(message));
+    const createDiag = deps.diag;
     let actor: any = null;
     const retryAt = new Map<number, number>();
     let lastNoticeKey = '';
+    let lastNoticeAt = 0;
+    let lastDiagKey = '';
+    let lastDiagAt = 0;
 
-    async function select(accountId: string, ownGid: unknown, landIds: number[], getLands: () => Promise<any>, isMature: (plant: any) => boolean, log: (...args: any[]) => void) {
+    async function select(accountId: string, ownGid: unknown, landIds: number[], getLands: () => Promise<any>, isMature: (plant: any) => boolean, log: (...args: any[]) => void, diag?: (reason: string, waitingIds: number[]) => void) {
         const link = getLink(accountId);
         if (!link?.mainAccountId) {
             retryAt.clear();
             actor = null;
             lastNoticeKey = '';
+            lastNoticeAt = 0;
             return { ids: landIds, linked: false };
         }
         const ids = [...new Set((Array.isArray(landIds) ? landIds : []).map(Number).filter(positiveId))];
         const due = ids.filter(id => !(retryAt.get(id)! > now()));
-        if (!due.length) return { ids: [], linked: true, linkId: link.linkId, mainAccountId: link.mainAccountId };
+        if (!due.length) return { ids: [], linked: true, linkId: link.linkId, mainAccountId: link.mainAccountId, waitingIds: [] };
         due.forEach(id => retryAt.set(id, now() + RETRY_MS));
         const snapshot = await getLands();
         const current = getLink(accountId);
         if (current?.linkId !== link.linkId || String(current?.mainAccountId || '') !== String(link.mainAccountId)) {
-            return { ids: [], linked: true, linkId: link.linkId, mainAccountId: link.mainAccountId };
+            return { ids: [], linked: true, linkId: link.linkId, mainAccountId: link.mainAccountId, waitingIds: [] };
         }
         if (!actor || actor.linkId !== current.linkId) {
             actor = readActorFile(accountId);
@@ -129,24 +213,56 @@ function createLinkedHarvest({ getLink = (id: string) => require('../models/stor
         const allowed: number[] = [];
         const waiting: number[] = [];
         const crops: Record<number, string> = {};
+        let blockReason = '';
         for (const id of due) {
             const plant = lands.get(id)?.plant;
             if (!plant || !isMature(plant)) continue;
             const stamp = cropStamp(plant);
             if (stamp) crops[id] = stamp;
-            if (stamp && actor && actor.linkId === current.linkId && actor.ownGid === String(ownGid)
-                && positiveId(actor.mainGid) && actor.crops?.[id] === stamp
-                && parseStealerGids(plant.stealers).includes(String(actor.mainGid))) {
+            const stealers = parseStealerGids(plant.stealers);
+            const actorApproved = Boolean(stamp && actor && actor.linkId === current.linkId && actor.ownGid === String(ownGid)
+                && positiveId(actor.mainGid) && actor.crops?.[String(id)] === stamp
+                && stealers.includes(String(actor.mainGid)));
+            // 服务端证据兜底：小号自己读到的 stealers 里若已记录关联大号 GID，
+            // 就证明大号确实偷过这一季作物。这比跨进程回执消息更硬，也不会因
+            // sessionEpoch / sessionGeneration / 消息过期等校验被拒而永久卡死。
+            // protectedGids 由 master 精确下发（或回执兜底注入），不会混入普通好友。
+            const serverApproved = Boolean(stamp && getProtectedGids().some(gid =>
+                String(gid) !== String(ownGid) && stealers.includes(String(gid))));
+            if (actorApproved || serverApproved) {
                 allowed.push(id);
-            } else waiting.push(id);
+            } else {
+                waiting.push(id);
+                if (diag && !blockReason) {
+                    if (!stamp) blockReason = '作物证据缺失';
+                    else if (!actor) blockReason = '无大号回执且服务端 stealers 无关联大号';
+                    else if (actor.linkId !== current.linkId) blockReason = '回执 linkId 不符';
+                    else if (actor.ownGid !== String(ownGid)) blockReason = '回执 ownGid 不符';
+                    else if (!positiveId(actor.mainGid)) blockReason = '回执 mainGid 无效';
+                    else if (actor.crops?.[String(id)] !== stamp) {
+                        blockReason = `回执季次不符 (回执=${actor.crops?.[String(id)] || '无'} 现=${stamp})`;
+                    } else blockReason = `服务端 stealers 无大号 ${actor.mainGid}`;
+                }
+            }
+        }
+        const reportDiag = diag || createDiag;
+        if (blockReason && reportDiag) {
+            const key = `${current.linkId}|${blockReason}`;
+            if (key !== lastDiagKey || now() - lastDiagAt >= NOTICE_RESEND_MS) {
+                lastDiagKey = key;
+                lastDiagAt = now();
+                reportDiag(blockReason, waiting);
+            }
         }
         if (waiting.length && positiveId(ownGid)) {
             const ready = waiting.filter(id => crops[id]);
             // 通知去重：同一批（linkId + 地块 + 作物季次）只发一次，
-            // 否则每次巡田都会给小号推一遍同样的话，大号被无谓唤醒。
+            // 否则每次巡田都给小号推一遍同样的话，大号被无谓唤醒；
+            // 同一批最多压制 2 分钟，大号离线时也有机会重发。
             const key = JSON.stringify([current.linkId, ready.map(id => [id, crops[id]])]);
-            if (lastNoticeKey !== key) {
+            if (lastNoticeKey !== key || now() - lastNoticeAt >= NOTICE_RESEND_MS) {
                 lastNoticeKey = key;
+                lastNoticeAt = now();
                 send({ type: 'linked_harvest_ready', mainId: String(current.mainAccountId), linkId: current.linkId,
                     at: now(), sourceEpoch: String(process.env.FARM_SESSION_EPOCH || ''), smallGid: Number(ownGid),
                     landIds: ready, crops: Object.fromEntries(ready.map(id => [id, crops[id]])) });
@@ -154,23 +270,31 @@ function createLinkedHarvest({ getLink = (id: string) => require('../models/stor
             }
         } else {
             lastNoticeKey = '';
+            lastNoticeAt = 0;
         }
-        return { ids: allowed, linked: true, linkId: current.linkId, mainAccountId: String(current.mainAccountId), crops };
+        // waitingIds 让调用方区分「确实在等大号回执」与「本轮根本没有可收作物」，
+        // 避免后者也被记成「关联收获等待大号偷取确认」的假告警。
+        return { ids: allowed, linked: true, linkId: link.linkId, mainAccountId: link.mainAccountId, crops, waitingIds: waiting };
     }
 
-    function acceptActor(accountId: string, ownGid: unknown, message: any): boolean {
-        if (!currentDelivery(message, accountId, now()) || String(message.smallGid) !== String(ownGid)
-            || !positiveId(message.mainGid) || String(message.mainGid) === String(ownGid)) return false;
+    function acceptActor(accountId: string, ownGid: unknown, message: any, actorDiag?: (reason: string) => void): boolean {
+        const reject = (reason: string): boolean => { if (actorDiag) actorDiag(reason); return false; };
+        const deliveryError = checkDelivery(message, accountId, now());
+        if (deliveryError) return reject(`delivery: ${deliveryError}`);
+        if (String(message.smallGid) !== String(ownGid)) return reject(`smallGid ${message.smallGid} != ${ownGid}`);
+        if (!positiveId(message.mainGid) || String(message.mainGid) === String(ownGid)) return reject(`bad mainGid ${message.mainGid}`);
         const link = getLink(accountId);
         const crops = message.crops && typeof message.crops === 'object' ? message.crops : {};
-        if (link?.linkId !== message.linkId || String(link?.mainAccountId || '') !== String(message.mainId || '')) return false;
+        if (link?.linkId !== message.linkId || String(link?.mainAccountId || '') !== String(message.mainId || '')) {
+            return reject(`link mismatch ${link?.linkId} != ${message.linkId}`);
+        }
         // 证据必须落到具体地块，否则「偷过」只是一句空话。
         const landIds = Array.isArray(message.landIds) ? message.landIds.map(Number).filter(positiveId) : [];
-        if (!landIds.length) return false;
+        if (!landIds.length) return reject('empty landIds');
         const boundCrops: Record<string, string> = {};
         for (const id of landIds) {
             const stamp = String(crops[id] ?? crops[String(id)] ?? '');
-            if (!stamp) return false;
+            if (!stamp) return reject(`missing crop stamp for land ${id}`);
             boundCrops[String(id)] = stamp;
         }
         const certificate = {
@@ -225,4 +349,8 @@ function sendToMaster(message: any): void {
 }
 
 const linkedHarvest = createLinkedHarvest();
-module.exports = { RETRY_MS, cropStamp, isFresh, isCurrentLink, relayLinkedHarvest, currentDelivery, createLinkedHarvest, linkedHarvest };
+module.exports = {
+    RETRY_MS, cropStamp, isFresh, isCurrentLink, isWorkerAlive, relayLinkedHarvest,
+    checkDelivery, currentDelivery, currentReadyDelivery, createLinkedHarvest, linkedHarvest,
+    rememberProtectedGid, setProtectedGids, getProtectedGids,
+};

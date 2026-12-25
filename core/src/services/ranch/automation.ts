@@ -465,17 +465,40 @@ async function run(options: { farmDeadline?: () => number; canContinue?: () => b
                 if (!enabled('ranch_lab_auto')) return;
                 const lab = require('./lab');
                 const info = await lab.getLabInfo(raw);
-                if (!info.active || info.remaining <= 0) return;
+                // 自动培育只消耗免费松果次数；点券档留给用户手动确认，避免自动消费。
+                if (!info.active || info.remaining <= 0 || info.freeRemaining <= 0) return;
                 const plan = lab.buildLabAutoPlan(info.animals);
-                const used = Number(info.freeUsed || 0) + Number(info.paidUsed || 0);
-                const total = Number(info.freeTotal || 0) + Number(info.paidTotal || 0);
+                const used = Number(info.freeUsed || 0);
+                const total = Number(info.freeTotal || 0);
                 for (let index = used; index < plan.length && index < total; index++) {
                     const target = plan[index];
                     if (!target) break;
                     checkpoint();
-                    const progressed = await act('ranch_lab_auto', 'research', { animalId: target.id }, undefined,
+                    const progressed = await act('ranch_lab_auto', 'research', { animalId: target.id, pineconeOnly: true }, undefined,
                         `lab:${info.resetTimeMs}:${index}`, Number(target.shineItemId));
                     if (!progressed) break;
+                }
+            });
+
+            await phase('shine-stock', async () => {
+                if (!enabled('ranch_shine_stock')) return;
+                // 单独放养闪耀幼崽，避免普通补栏误把闪耀幼崽当普通幼崽使用；只填空栏，不买新幼崽。
+                for (let guard = 0; guard < 200; guard++) {
+                    const pen = raw.cells.facilities.find((f: any) => f.state === 1 && f.ranch?.animal_count < f.ranch?.capacity
+                        && inventory(raw).some((item: any) => !item.locked && item.shineCub && item.animalId && BigInt(item.count) > 0n
+                            && item.husbandryType === (f.ranch.husbandry_type === 1 ? '窝' : '棚') && available(item.id) > 0n));
+                    if (!pen) return;
+                    const housing = pen.ranch.husbandry_type === 1 ? '窝' : '棚';
+                    const item = inventory(raw).find((row: any) => !row.locked && row.shineCub && row.animalId && BigInt(row.count) > 0n
+                        && row.husbandryType === housing && available(row.id) > 0n);
+                    if (!item) return;
+                    const room = Math.max(0, Number(pen.ranch.capacity) - Number(pen.ranch.animal_count));
+                    const usable = available(item.id);
+                    const count = Number(BigInt(room) < usable ? BigInt(room) : usable);
+                    if (room <= 0 || count <= 0) return;
+                    const progressed = await act('ranch_shine_stock', 'place', { ranchId: quantity(pen.instance_id), itemId: item.id, count }, undefined,
+                        `${item.id}:${room}:${usable}`);
+                    if (!progressed) return;
                 }
             });
 
@@ -525,8 +548,8 @@ async function run(options: { farmDeadline?: () => number; canContinue?: () => b
                     const isCoop = pen.ranch.husbandry_type === 1;
                     const ordered = isCoop ? auto.ranch_coop_cub_priority : auto.ranch_shed_cub_priority;
                     const ranks = new Map(ordered.map((id, index) => [id, index]));
-                    const stock = inventory(raw).filter((item: any) => !item.locked && item.animalId && BigInt(item.count) > 0n
-                        && cubMap.get(item.id).husbandry_type === (isCoop ? '窝' : '棚') && (bagFirst || item.animalId === animalId));
+                    const stock = inventory(raw).filter((item: any) => !item.locked && item.animalId && !item.shineCub && BigInt(item.count) > 0n
+                        && cubMap.get(item.id)?.husbandry_type === (isCoop ? '窝' : '棚') && (bagFirst || item.animalId === animalId));
                     stock.sort((a: any, b: any) => (bagFirst ? (ranks.get(a.id) ?? ordered.length) - (ranks.get(b.id) ?? ordered.length) : 0)
                         || b.animalId - a.animalId || a.id - b.id);
                     for (const item of stock) {

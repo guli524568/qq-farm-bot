@@ -49,11 +49,11 @@ function voucherCost(animal: any): number {
     return Math.floor(adultSale / 2);
 }
 
-function researchCostItems(animal: any, info: any): any[] {
+function researchCostItems(animal: any, info: any, options: { pineconeOnly?: boolean } = {}): any[] {
     if (info.remaining <= 0) return [];
     const items = [];
     if (info.freeRemaining > 0) items.push(itemDto({ id: 1008, count: 1000 }));
-    else if (info.paidRemaining > 0) items.push(itemDto({ id: 1002, count: info.paidPrice || 30 }));
+    else if (!options.pineconeOnly && info.paidRemaining > 0) items.push(itemDto({ id: 1002, count: info.paidPrice || 30 }));
     else return [];
     items.push(itemDto({ id: 1007, count: voucherCost(animal) }));
     return items;
@@ -154,7 +154,7 @@ async function getLabInfo(raw: any): Promise<any> {
     };
 }
 
-async function prepareResearch(raw: any, animalIdInput: any): Promise<any> {
+async function prepareResearch(raw: any, animalIdInput: any, options: { pineconeOnly?: boolean } = {}): Promise<any> {
     const animalId = Number(animalIdInput);
     const animal = [...animalMap.values()].find((row: any) => Number(row.id) === animalId && Number(row.shine_item_id) > 0);
     if (!animal) throw error('INVALID_ARGUMENT', '请选择可培育的闪耀动物');
@@ -163,8 +163,8 @@ async function prepareResearch(raw: any, animalIdInput: any): Promise<any> {
     const reply = await rpc('lab', {});
     const info = parseLabInfo(Array.isArray(reply?.info) ? reply.info[0] : null);
     if (info.remaining <= 0) throw error('RANCH_LAB_EXHAUSTED', '本周培育次数已用完');
-    const costItems = researchCostItems(animal, info);
-    if (!costItems.length) throw error('RANCH_LAB_EXHAUSTED', '本周培育次数已用完');
+    const costItems = researchCostItems(animal, info, options);
+    if (!costItems.length) throw error('RANCH_LAB_EXHAUSTED', options.pineconeOnly && info.paidRemaining > 0 ? '本周免费松果培育次数已用完，已跳过自动培育' : '本周培育次数已用完');
     const shineId = Number(animal.shine_item_id);
     const shine = itemDto({ id: shineId, count: 1 });
     return {

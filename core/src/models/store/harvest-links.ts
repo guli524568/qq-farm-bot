@@ -28,6 +28,15 @@ function platform(account: any): string {
     return String(account?.platform || 'qq').trim().toLowerCase();
 }
 
+/** 归属同一面板用户的账号才能互相建立大小号关联（旧数据没有 ownerId 时统一视为空归属）。 */
+function ownerKey(account: any): string {
+    return String(account?.ownerId || '').trim();
+}
+
+function sameOwner(left: any, right: any): boolean {
+    return ownerKey(left) === ownerKey(right);
+}
+
 function stableIds(account: any): string[] {
     return ['gid', 'openId', 'wxid', 'qq', 'uin']
         .map(key => String(account?.[key] || '').trim())
@@ -79,6 +88,7 @@ function normalizeLinks(input: any[], accounts: any[]): any[] {
         const main: any = byId.get(mainAccountId);
         if (!alt || !main || altAccountId === mainAccountId
             || platform(alt) !== platform(main)
+            || !sameOwner(alt, main)
             || sharesIdentity(alt, main)
             || altIds.has(altAccountId) || mainIds.has(altAccountId)
             || altIds.has(mainAccountId)) continue;
@@ -107,10 +117,13 @@ function getHarvestLinkSettings(accountId: unknown): any {
     if (!account) return null;
     const links = readLinks();
     const snapshot = getHarvestLink(id);
+    // 一个大号可以挂多个小号：候选账号已经是别人的大号是合法的，不能排除；
+    // 仍需排除角色冲突（自己已是别人的大号、候选已是别人的小号）。
     const candidates = accounts.filter((candidate: any) => String(candidate.id) !== id
         && platform(candidate) === platform(account)
+        && sameOwner(account, candidate)
         && !sharesIdentity(account, candidate)
-        && !links.some(link => link.mainAccountId === String(candidate.id) || link.altAccountId === id || link.altAccountId === String(candidate.id)));
+        && !links.some(link => link.mainAccountId === id || link.altAccountId === String(candidate.id)));
     return { ...snapshot, eligibleMainAccountIds: candidates.map((candidate: any) => String(candidate.id)) };
 }
 
@@ -125,13 +138,17 @@ function setHarvestLink(altRef: unknown, mainRef: unknown): any {
     if (!alt || (mainAccountId && !main)) return { status: 404, error: '账号不存在' };
     if (mainAccountId === altAccountId) return { status: 400, error: '账号不能关联自己' };
     const links = readLinks();
-    if (main && (platform(alt) !== platform(main) || sharesIdentity(alt, main)
+    if (main && (platform(alt) !== platform(main) || !sameOwner(alt, main) || sharesIdentity(alt, main)
         || links.some(link => link.mainAccountId === altAccountId || link.altAccountId === mainAccountId))) {
         return { status: 409, error: '请选择同平台、身份不同且小号/大号角色不重叠的账号' };
     }
     const current = links.find(link => link.altAccountId === altAccountId);
+    // 已是当前大号：幂等返回并保留原 linkId，避免重复保存把关联删掉。
+    if (main && current && current.mainAccountId === mainAccountId) {
+        return { data: getHarvestLinkSettings(altAccountId) };
+    }
     const updated = links.filter(link => link.altAccountId !== altAccountId);
-    if (main && current?.mainAccountId !== mainAccountId) {
+    if (main) {
         updated.push({ altAccountId, mainAccountId, linkId: randomUUID() });
     }
     if (!main && !current) return { data: getHarvestLinkSettings(altAccountId) };

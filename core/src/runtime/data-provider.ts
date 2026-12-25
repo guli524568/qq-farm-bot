@@ -313,6 +313,7 @@ function createDataProvider(options: DataProviderOptions) {
         getEmailOverview: (accountRef: string) => callWorkerApi(resolveAccountRefId(accountRef), 'getEmailOverview'),
         getActivityDirectorySnapshot: (accountRef: string) => callWorkerApi(resolveAccountRefId(accountRef), 'getActivityDirectorySnapshot'),
         getRanchActivityDirectorySnapshot: (accountRef: string) => callWorkerApi(resolveAccountRefId(accountRef), 'getRanchActivityDirectorySnapshot'),
+        getActivityGroupDetail: (accountRef: string, groupId: unknown, scene: unknown = 1) => callWorkerApi(resolveAccountRefId(accountRef), 'getActivityGroupDetail', groupId, scene),
         getActivityCenterSnapshot: (accountRef: string) => callWorkerApi(resolveAccountRefId(accountRef), 'getActivityCenterSnapshot'),
         getCurrentSeasonEvent: (accountRef: string) => callWorkerApi(resolveAccountRefId(accountRef), 'getCurrentSeasonEvent'),
         getCurrentStellarActivity: (accountRef: string) => callWorkerApi(resolveAccountRefId(accountRef), 'getCurrentStellarActivity'),

@@ -361,6 +361,11 @@ export async function checkFriends(options: CheckFriendsOptions = {}): Promise<b
         }
 
         const blacklist: Set<number> = new Set(getFriendBlacklist(accountId));
+        // 大小号联动：小号禁止把关联的大号当普通好友去偷。大号 GID 由 master 随
+        // config 下发、或本地收到 actor 回执时记住，这里并入黑名单统一拦截。
+        try {
+            for (const gid of require('../linked-harvest').getProtectedGids()) blacklist.add(gid);
+        } catch { /* 联动模块不可用时不拦截，绝不误伤正常好友 */ }
         const watchlistGids = new Set<number>(getWatchlistFriendGids(accountId).map(toNum));
 
         // 成熟计划观测：摘要里的 ripe_time_sec 是偷菜动态唤醒的排程依据（老版本逻辑移植）。
@@ -556,6 +561,10 @@ export async function runScheduledStealCheck(): Promise<number> {
     const accountId: string = process.env.FARM_ACCOUNT_ID || '';
     try {
         const blacklist: Set<number> = new Set(getFriendBlacklist(accountId));
+        // 定时偷菜巡察同样不能偷关联大号，与 checkFriends 的黑名单合并逻辑保持一致。
+        try {
+            for (const gid of require('../linked-harvest').getProtectedGids()) blacklist.add(gid);
+        } catch { /* 联动模块不可用时不拦截，绝不误伤正常好友 */ }
         const watchlistGids = new Set<number>(getWatchlistFriendGids(accountId).map(toNum));
         // 成熟计划是「访问好友时」写进来的，拉黑动作不会回头清它。
         // 不按黑名单丢掉的话，claimDueFriends 每 5 分钟把到期点重新捞出并进农场偷菜，

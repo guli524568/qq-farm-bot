@@ -3,6 +3,7 @@ import { useMediaQuery } from '@vueuse/core'
 import { storeToRefs } from 'pinia'
 import { computed, nextTick, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
+import AnnouncementCenter from '@/components/AnnouncementCenter.vue'
 import Sidebar from '@/components/Sidebar.vue'
 import TopAccountMenu from '@/components/TopAccountMenu.vue'
 import NotchedTabBar from '@/components/ui/NotchedTabBar.vue'
@@ -111,6 +112,7 @@ async function logout() {
           </button>
           <SceneSwitch :model-value="sceneStore.scene" :options="SCENE_OPTIONS" compact @update:model-value="switchScene" />
           <div class="mob-account">
+            <AnnouncementCenter />
             <TopAccountMenu />
           </div>
         </div>
@@ -123,6 +125,7 @@ async function logout() {
             <strong>{{ currentLabel }}</strong>
           </div>
           <div class="farm-topbar-actions">
+            <AnnouncementCenter />
             <TopAccountMenu />
             <button v-glide-tooltip="loggingOut ? '正在退出' : '退出验证'" class="farm-icon-button" type="button" aria-label="退出验证" :disabled="loggingOut" @click="logout">
               <span :class="loggingOut ? 'i-svg-spinners-ring-resize' : 'i-carbon-logout'" aria-hidden="true" />
@@ -292,6 +295,9 @@ async function logout() {
     flex: none;
   }
   .mob-account {
+    display: flex;
+    align-items: center;
+    gap: 8px;
     min-width: 0;
     margin-left: auto;
   }

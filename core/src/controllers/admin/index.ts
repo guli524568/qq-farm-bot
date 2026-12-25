@@ -16,6 +16,7 @@ const { createModuleLogger } = require('../../services/logger');
 const { createAdminContext } = require('./context');
 const { mountAuthRoutes } = require('./auth-routes');
 const { mountAdminUserRoutes } = require('./admin-user-routes');
+const { mountAnnouncementRoutes } = require('./announcement-routes');
 const { requireAdmin } = require('./middleware');
 const { mountAccountRoutes } = require('./account-routes');
 const { mountFarmRoutes } = require('./farm-routes');
@@ -202,6 +203,7 @@ function startAdminServer(dataProvider: any): void {
 
     // Mount route modules
     mountAuthRoutes(app, ctx);
+    mountAnnouncementRoutes(app);
     mountAdminUserRoutes(app, ctx);
 
     // 全局设置/系统维护类接口仅管理员可访问；普通用户只管理自己名下的农场账号。

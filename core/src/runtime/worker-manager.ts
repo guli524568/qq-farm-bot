@@ -825,7 +825,10 @@ function createWorkerManager(options: WorkerManagerOptions) {
             }
         } else if (msg.type === 'linked_harvest_ready' || msg.type === 'linked_harvest_actor') {
             try {
-                require('../services/linked-harvest').relayLinkedHarvest(String(accountId), msg, workers);
+                require('../services/linked-harvest').relayLinkedHarvest(String(accountId), msg, workers,
+                    (reason: string) => log('错误', `收获关联消息未转发（${msg?.type}）：${reason}`, {
+                        accountId: String(accountId), accountName: worker.name,
+                    }));
             } catch (error: any) {
                 log('错误', `收获关联消息转发失败：${error?.message || error}`, { accountId: String(accountId), accountName: worker.name });
             }

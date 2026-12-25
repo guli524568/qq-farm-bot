@@ -15,6 +15,7 @@ import { useActivityCenterStore } from '@/stores/activity-center'
 import { useAppStore } from '@/stores/app'
 import { useFriendStore } from '@/stores/friend'
 import ActivityDirectoryPage from './activity-center/ActivityDirectoryPage.vue'
+import ActivityGroupDetailPage from './activity-center/ActivityGroupDetailPage.vue'
 import AutumnActivityPage from './activity-center/AutumnActivityPage.vue'
 import CharityActivityPage from './activity-center/CharityActivityPage.vue'
 import ChuanShuActivityPage from './activity-center/ChuanShuActivityPage.vue'
@@ -42,10 +43,11 @@ const friendStore = useFriendStore()
 const { currentAccountId } = storeToRefs(accountStore)
 const { season, shop, solarTerms, constellation, notice, actionError } = storeToRefs(activityStore)
 const selectedActivity = ref<CenterActivity | null>(null)
+const selectedGroupActivity = ref<{ activity: ActivityDirectoryItemDto, icon: string } | null>(null)
 const selectedInstanceId = ref('')
 const appStore = useAppStore()
-watch(selectedActivity, (value) => {
-  appStore.activityDetailOpen = !!value
+watch([selectedActivity, selectedGroupActivity], ([value, group]) => {
+  appStore.activityDetailOpen = !!value || !!group
 }, { immediate: true })
 const stellarEntryTab = ref<ActivityTab>('travel')
 const stellarDetailsAvailable = computed(() => !!(season.value || shop.value || constellation.value || solarTerms.value))
@@ -54,10 +56,14 @@ function accountId() {
   return String(currentAccountId.value || '')
 }
 
-async function openActivity(activity: ActivityDirectoryItemDto) {
+async function openActivity(activity: ActivityDirectoryItemDto, icon = '') {
   const gameplay = resolveActivityGameplay(activity)
-  if (!gameplay)
+  if (!gameplay) {
+    selectedActivity.value = null
+    selectedGroupActivity.value = { activity, icon }
     return
+  }
+  selectedGroupActivity.value = null
   if (gameplay.module.key === 'stellar')
     stellarEntryTab.value = gameplay.entryTab as ActivityTab
 
@@ -94,6 +100,10 @@ function openGuardCollection() {
 }
 
 function goBack() {
+  if (selectedGroupActivity.value) {
+    selectedGroupActivity.value = null
+    return
+  }
   if (selectedActivity.value) {
     selectedActivity.value = null
     return
@@ -165,8 +175,15 @@ onUnmounted(() => {
 </script>
 
 <template>
+  <ActivityGroupDetailPage
+    v-if="selectedGroupActivity"
+    :activity="selectedGroupActivity.activity"
+    :icon="selectedGroupActivity.icon"
+    :space="props.space"
+    @back="goBack"
+  />
   <ActivityDirectoryPage
-    v-if="!selectedActivity"
+    v-else-if="!selectedActivity"
     :space="props.space"
     @back="goBack"
     @open="openActivity"

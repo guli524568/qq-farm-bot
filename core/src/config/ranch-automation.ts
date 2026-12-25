@@ -34,6 +34,7 @@ export const RANCH_AUTOMATION_DEFAULTS = {
     ranch_share: true,
     ranch_daily_benefit: false,
     ranch_lab_auto: false,
+    ranch_shine_stock: false,
     ranch_decor_place: false,
     ranch_decor_gift: false,
     ranch_check_minutes: 5,

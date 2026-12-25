@@ -3,7 +3,7 @@ import { getRanchFriendList } from './friend-roster';
 export {};
 
 const { rpc, inScene, isUnlocked } = require('./transport');
-const { animalMap, mutationMap, cubMap, canMap, facilityMap, maxFacilityLevels, itemMap, taskMap, itemDto, pendingOperationView, quantity, levelInfo, error } = require('./model');
+const { animalMap, mutationMap, cubMap, canMap, facilityMap, maxFacilityLevels, itemMap, taskMap, itemDto, pendingOperationView, quantity, levelInfo, error, isShineAdult } = require('./model');
 const { getServerTimeSec } = require('../../utils/utils');
 const { logWarn } = require('../../utils/utils');
 const { types } = require('../../utils/proto');
@@ -178,6 +178,7 @@ function inventory(raw: any): any[] {
             canSell: salePrices(item).length > 0,
             canUse: metadata?.can_use === 1 && Number(metadata?.type) === 11,
             can: canMap.get(Number(item.id)) || null, animalId: animal?.id || null, giantCub: !!animal?.giantCubItemId,
+            shineCub: !!animal?.shineCubItemId, shineAdult: isShineAdult(item),
             husbandryType: animal?.husbandry_type ?? null,
             product: item.item_detail?.ranch_product ? {
                 weightX10: item.item_detail.ranch_product.weight_x10, tier: item.item_detail.ranch_product.tier,

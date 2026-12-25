@@ -78,7 +78,7 @@ async function getAllLands(): Promise<any> {
  *   - 关联收获必须用 is_all=false，否则包里有一块没被偷的地就整包失败；
  *   - 收获完再回读一次地块，确认作物确实变了或地空了，才算收成。
  */
-async function harvest(landIds: number[]): Promise<any> {
+async function harvest(landIds: number[], isAll = true): Promise<any> {
     const state = getUserState();
     const accountId = process.env.FARM_ACCOUNT_ID || '';
     let selection: any = { ids: landIds, linked: false, crops: {} as Record<number, string> };
@@ -93,24 +93,28 @@ async function harvest(landIds: number[]): Promise<any> {
             getAllLands,
             (plant: any) => getCurrentPhase(plant?.phases, false, '', Number(plant?.id) || 0)?.phase === PlantPhase.MATURE,
             log,
+            (reason: string, waitingIds: number[]) => log('收获', `关联收获等待被拦截：${reason}`, {
+                module: 'farm', event: '关联收获', result: 'blocked', landIds: waitingIds,
+            }),
         );
     }
     const ids = Array.isArray(selection?.ids) ? selection.ids : [];
     if (!ids.length) {
         // 关联小号在拿到大号回执前不能收菜：直接返回空回包，不发请求。
-        if (selection?.linked) {
-            log('收获', '关联收获等待大号偷取确认，本次不收获', {
-                module: 'farm', event: '关联收获', result: 'waiting',
+        // 只有确实存在「成熟且待回执」的地块才算等待；没有可收作物时不记假告警。
+        if (selection?.linked && Array.isArray(selection.waitingIds) && selection.waitingIds.length) {
+            log('收获', `关联收获等待大号偷取确认，本次不收获（${selection.waitingIds.length} 块）`, {
+                module: 'farm', event: '关联收获', result: 'waiting', landIds: selection.waitingIds,
             });
-            return { land: [], items: [] };
         }
         return { land: [], items: [] };
     }
+    // 关联收获必须逐块指定：is_all=true 时包里只要有一块没被偷的地就整包失败。
+    const useIsAll = selection?.linked ? false : isAll;
     const body = types.HarvestRequest.encode(types.HarvestRequest.create({
         land_ids: ids,
         host_gid: toLong(state.gid),
-        // 关联收获必须逐块指定：is_all=true 时包里只要有一块没被偷的地就整包失败。
-        is_all: selection?.linked ? false : true,
+        is_all: useIsAll,
     })).finish();
     const { body: replyBody } = await sendMsgAsync('gamepb.plantpb.PlantService', 'Harvest', body);
     const reply: any = types.HarvestReply.decode(replyBody);

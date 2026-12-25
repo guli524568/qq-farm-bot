@@ -53,6 +53,8 @@ function parseReadyCrops(message: any): Map<number, string> {
  */
 function pickTargetLands(lands: any[], wanted: Map<number, string>, myGid: number): number[] {
     const { parseStealerGids } = require('./farm/stealers');
+    const { getCurrentPhase } = require('./farm/land-analysis');
+    const { PlantPhase } = require('../config/config');
     const targets: number[] = [];
     for (const land of lands || []) {
         const id = Number(land?.id);
@@ -65,11 +67,57 @@ function pickTargetLands(lands: any[], wanted: Map<number, string>, myGid: numbe
         if (cropStamp(plant) !== stamp) continue;
         // 服务端记录里已经有我 ⇒ 这块已经被我偷过，换不来第二次补偿。
         if (parseStealerGids(plant.stealers).includes(String(myGid))) continue;
+        // 必须处于成熟期。
+        //
+        // 实机取证（2026-12-21，真实服务端 + 真实好友农场回包）：
+        // `plant.stealable` 字段**不代表**作物已成熟 —— 实测 124 块地里有 84 块
+        // stealable=true，其中 48 块处于 phase=2（发芽）、1 块 phase=7（枯死），
+        // 只有 35 块真的在 phase=6（成熟）。对这些未成熟的地发起 Harvest，
+        // 服务端一律返回 1001021「作物未成熟」，整批失败。
+        // 所以成熟度必须是硬前置条件，stealable 只是次要条件 ——
+        // 与上游 friend-land-analyzer.js 的 `phase === MATURE` + `plant.stealable` 一致。
+        const phase = getCurrentPhase(plant.phases, false, '', Number(plant.id) || 0)?.phase;
+        if (phase !== PlantPhase.MATURE) continue;
         // 小号说成熟了，但服务端此刻说还不能偷：以服务端为准。
         if (plant.stealable === false) continue;
         targets.push(id);
     }
     return targets;
+}
+
+/**
+ * 从好友农场快照里挑出「大号已经偷过、但小号还没拿到回执」的地块。
+ *
+ * 这是解「大号收过了、小号还一直等」死锁的关键：
+ * 大号通过普通好友巡查 / 上一轮联动已经偷过这些地，服务端 stealers 里
+ * 已经记着大号 gid。于是 pickTargetLands 会把它们全部跳过（不再重复偷），
+ * targets 为空 —— 若此时直接 return 不发回执，小号就永远拿不到放行证据，
+ * 每轮巡田都重发 ready、面板一直显示「待收」，形成死循环。
+ *
+ * 这些地块的服务端证据（stealers 含大号 gid）已经满足小号放行的第二道闸门，
+ * 只差一份带作物季次的回执。识别出来后交给 runner 补发 actor 回执即可解套。
+ *
+ * 判据与 pickTargetLands 的「已偷过」分支严格对齐：季次必须仍是通知那一季，
+ * 且 stealers 里确实是大号，避免把换季 / 别人偷的地误判成「我已处理」。
+ */
+function pickAlreadyStolenLands(lands: any[], wanted: Map<number, string>, myGid: number): number[] {
+    const { parseStealerGids } = require('./farm/stealers');
+    const ids: number[] = [];
+    const myGidText = String(myGid);
+    for (const land of lands || []) {
+        const id = Number(land?.id);
+        if (!positiveId(id)) continue;
+        const stamp = wanted.get(id);
+        if (!stamp) continue;
+        const plant = land?.plant;
+        if (!plant) continue;
+        // 季次必须仍是通知那一季，否则是新一轮种植，不能当「已处理」。
+        if (cropStamp(plant) !== stamp) continue;
+        // 服务端必须确实记录大号偷过这块地。
+        if (!parseStealerGids(plant.stealers).includes(myGidText)) continue;
+        ids.push(id);
+    }
+    return ids;
 }
 
 /**
@@ -134,6 +182,7 @@ module.exports = {
     cropStamp,
     parseReadyCrops,
     pickTargetLands,
+    pickAlreadyStolenLands,
     collectHarvested,
     buildActorMessage,
 };

@@ -314,7 +314,7 @@ const ranchSwitches = [
   ['ranch_buy', '自动补栏（金券）'],
   ['ranch_activate_shed', '自动解锁一级棚（免费）'],
   ['ranch_upgrade', '自动升级建筑（金券）'],
-  ['ranch_sell', '自动出售产物'],
+  ['ranch_sell', '自动出售产物（保留闪耀成体）'],
   ['ranch_market_organic', '集市兑换有机化肥'],
   ['ranch_market_organic_poop', '集市粑粑兑换有机化肥'],
   ['ranch_market_organic_pinecone', '集市松果兑换有机化肥'],
@@ -328,7 +328,8 @@ const ranchSwitches = [
   ['ranch_illustrated', '自动领取图鉴奖励'],
   ['ranch_share', '每日分享礼包'],
   ['ranch_daily_benefit', '每日商城福利'],
-  ['ranch_lab_auto', '周一/周五自动培育闪耀动物'],
+  ['ranch_lab_auto', '自动培育闪耀动物（仅免费松果）'],
+  ['ranch_shine_stock', '自动放养闪耀幼崽'],
   ['ranch_decor_place', '自动放置闪耀动物'],
   ['ranch_decor_gift', '自动领取闪耀礼包'],
 ] as const
@@ -435,7 +436,7 @@ const ranchFeedStages = [
           两种兑换可独立开启；松果按 8 小时、4 小时、1 小时兑换，粑粑按 4 小时、1 小时兑换。到访或货币到账后排队，登录、重连和日常巡查时核对集市状态。
         </p>
         <p>
-          培育所每周一、周五刷新后自动培育 6 次：最高品 3 次，其余每档各 1 次（按松果、点券顺序消耗，材料不足时跳过等待下次巡查）；自动放置闪耀动物会优先选择品阶和成色更高的个体；闪耀礼包领取后进入仓库道具。
+          培育所每周一、周五刷新后自动培育 6 次：最高品 3 次，其余每档各 1 次（仅使用免费松果次数，免费次数用完后不会消耗点券，材料不足时跳过等待下次巡查）；自动放养闪耀幼崽只把背包里的闪耀幼崽放入空栏，普通补栏不会使用闪耀幼崽；自动放置闪耀动物会优先选择品阶和成色更高的个体；闪耀礼包领取后进入仓库道具；自动出售产物会保留闪耀成体。
         </p>
       </details>
     </SettingsSection>

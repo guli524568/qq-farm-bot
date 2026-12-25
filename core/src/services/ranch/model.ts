@@ -85,4 +85,17 @@ function levelInfo(exp: number): any {
     return { level: current.level, exp, currentExp: exp - current.exp, neededExp: next ? next.exp - current.exp : null };
 }
 
-module.exports = { animalMap, mutationMap, cubMap, canMap, facilityMap, maxFacilityLevels, itemMap, taskMap, error, positiveId, positiveCount, quantity, itemDto, pendingOperationView, sumItems, signature, levelInfo };
+/** 闪耀成体只按“成体产物 + 已激活闪耀 + 对应幼崽物种”认定，避免把蛋或普通产物当闪耀动物保留。 */
+function isShineAdult(item: any): boolean {
+    const product = item?.item_detail?.ranch_product;
+    if (!product || Number(product.glow?.active) !== 2) return false;
+    const shineCubId = Number(product.shine_item || 0);
+    const animal = [...animalMap.values()].find(row => Number(row.shine_item_id) === shineCubId);
+    if (!animal || Number(product.src_animal_id) !== Number(animal.id)) return false;
+    const normalId = Number(animal.product_item?.id || 0);
+    const giantId = Number(mutationMap.get(Number(animal.id))?.giant_product_item || 0);
+    const itemId = Number(item.id);
+    return itemId === normalId || (giantId > 0 && itemId === giantId);
+}
+
+module.exports = { animalMap, mutationMap, cubMap, canMap, facilityMap, maxFacilityLevels, itemMap, taskMap, error, positiveId, positiveCount, quantity, itemDto, pendingOperationView, sumItems, signature, levelInfo, isShineAdult };

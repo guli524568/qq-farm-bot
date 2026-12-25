@@ -4,7 +4,7 @@ export {};
 
 const { rpc, inScene } = require('./transport');
 const { loadBag, loadRaw, snapshot, balance, taskList, catalog, market, canCatalog, ranchMallCatalog, canLockRanchItem, resourceBalance, salePrices, shedAwaitingActivation, facilityAwaitingActivation } = require('./state');
-const { animalMap, cubMap, canMap, facilityMap, itemMap, taskMap, error, positiveId, positiveCount, quantity, itemDto, sumItems, signature } = require('./model');
+const { animalMap, cubMap, canMap, facilityMap, itemMap, taskMap, error, positiveId, positiveCount, quantity, itemDto, sumItems, signature, isShineAdult } = require('./model');
 const reservations = require('./operation-state');
 const { recordOperation } = require('../stats');
 const { getServerTimeSec } = require('../../utils/utils');
@@ -243,7 +243,7 @@ async function planAction(action: string, input: any, raw: any, produceTargets?:
     } else if (action === 'sell') {
         let requested: Array<{ item: any; count: string | number; prices: any[] }>;
         if (input.all === true) {
-            requested = raw.bag.physical_items.filter((item: any) => [106, 107].includes(itemMap.get(Number(item.id))?.type))
+            requested = raw.bag.physical_items.filter((item: any) => [106, 107].includes(itemMap.get(Number(item.id))?.type) && !isShineAdult(item))
                 .map((item: any) => ({ item, count: quantity(item.count), prices: salePrices(item) }))
                 .filter((entry: any) => entry.prices.length);
         } else {
@@ -330,7 +330,7 @@ async function planAction(action: string, input: any, raw: any, produceTargets?:
         plan.marker = plan.reportTasks.map((task: any) => task.id);
         plan.count = plan.reportTasks.length;
     } else if (action === 'research') {
-        const prepared = await require('./lab').prepareResearch(raw, input.animalId);
+        const prepared = await require('./lab').prepareResearch(raw, input.animalId, { pineconeOnly: input.pineconeOnly === true });
         plan.route = 'research';
         plan.payload = prepared.payload;
         plan.label = prepared.label;

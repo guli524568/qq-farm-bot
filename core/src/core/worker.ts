@@ -1267,6 +1267,10 @@ function applyRuntimeConfig(snapshot: any, syncNow: boolean = false): number {
         updateRuntimeConfig({ clientVersion: String(snapshot.systemClientVersion || '') });
     }
     const appliedSnapshot = applyConfigSnapshot(snapshot || {}, { persist: false, accountId });
+    // 大小号联动：master 下发的「禁止偷取的大号 GID」同步到本 worker 的联动守卫。
+    if (snapshot && snapshot.protectedFriendGids !== undefined) {
+        try { require('../services/linked-harvest').setProtectedGids(snapshot.protectedFriendGids); } catch { /* noop */ }
+    }
     // Worker 首次应用账号配置时恢复重点监控暂停镜像；后续配置下发消费单调递增的显式恢复意图。
     try {
         const watchlistState = require('../services/friend/watchlist-state');
@@ -1407,90 +1411,23 @@ function applyRuntimeConfig(snapshot: any, syncNow: boolean = false): number {
 
 /**
  * 大号侧：按小号的成熟通知定向偷菜。
- *
- * 安全边界（任何一条不满足就不动手）：
- *   - 本账号确实是通知里的大号，且游戏 GID 与通知一致；
- *   - 关系仍是当前关系（linkId 未变）；
- *   - 消息是给**当前这一代** Worker 的（targetEpoch 对得上）；
- *   - 偷取过程中关系没被改掉。
- *
- * 只偷通知点名的、作物季次一致、且服务端还没记我偷过的地块。
+ * 具体安全校验与解死锁逻辑集中在 linked-steal-runner，worker 只提供运行时依赖。
  */
 async function onLinkedHarvestReady(msg: any): Promise<void> {
-    const accountId = process.env.FARM_ACCOUNT_ID || '';
-    const linkedSteal = require('../services/linked-steal');
-    const linked = require('../services/linked-harvest');
-    const gid = Number(getUserState()?.gid) || 0;
-    if (!loginReady || !isRunning || !gid) return;
-    if (String(accountId) !== String(msg?.mainId || '')) return;
-    if (gid === Number(msg?.smallGid)) return;
-    const wanted = linkedSteal.parseReadyCrops(msg);
-    if (!wanted.size) return;
-    // 关系必须还是当前关系，否则这是一条过期通知。
-    if (!linked.isCurrentLink(String(msg.smallId || ''), accountId, String(msg.linkId || ''))) return;
-    if (!linked.currentDelivery(msg)) return;
-
-    const automation = getAutomation() || {};
-    const friendStealEnabled = automation.friend !== false && automation.friend_steal !== false;
-    log('账号联动', `小号 #${msg.smallId} 有 ${wanted.size} 块成熟土地待偷取${friendStealEnabled ? '' : '（未开启自动偷菜，请手动前往）'}`, {
-        module: 'friend', event: '小号成熟提醒', landIds: [...wanted.keys()],
-    });
-
-    // 无论是否开启自动偷菜，都先把「我来处理了」的回执发出去，
-    // 这样小号不会一直等；但没有自动偷菜时不能伪造偷取证据。
-    if (!friendStealEnabled) return;
-
+    const { onLinkedHarvestReady: runLinkedHarvest } = require('../services/linked-steal-runner');
     const friendApi = require('../services/friend/api');
-    let lands: any[] = [];
-    try {
-        const enterReply = await friendApi.enterFriendFarm(Number(msg.smallGid));
-        lands = Array.isArray(enterReply?.lands) ? enterReply.lands : [];
-    } catch (error: any) {
-        logWarn('账号联动', `进入小号 #${msg.smallId} 农场失败：${String(error?.message || error)}`, {
-            module: 'friend', event: '联动巡查', result: 'error',
-        });
-        return;
-    }
-
-    try {
-        const targets = linkedSteal.pickTargetLands(lands, wanted, gid);
-        if (!targets.length) {
-            log('账号联动', `小号 #${msg.smallId} 的成熟地块已无可偷内容`, {
-                module: 'friend', event: '联动巡查', result: 'skipped',
-            });
-            return;
-        }
-        let reply: any = null;
-        try {
-            reply = await friendApi.stealHarvest(Number(msg.smallGid), targets);
-        } catch (error: any) {
-            logWarn('账号联动', `偷取小号 #${msg.smallId} 的土地失败：${String(error?.message || error)}`, {
-                module: 'friend', event: '联动巡查', result: 'error',
-            });
-        }
-        const harvested = reply ? linkedSteal.collectHarvested(targets, reply, wanted, gid) : [];
-        if (!harvested.length) {
-            log('账号联动', `小号 #${msg.smallId} 的 ${targets.length} 块地未确认偷到`, {
-                module: 'friend', event: '联动巡查', result: 'empty',
-            });
-            return;
-        }
-        sendToMaster(linkedSteal.buildActorMessage({
-            smallId: String(msg.smallId),
-            smallGid: Number(msg.smallGid),
-            mainGid: gid,
-            linkId: String(msg.linkId),
-            landIds: harvested,
-            crops: wanted,
-            at: Date.now(),
-            sourceEpoch: String(process.env.FARM_SESSION_EPOCH || ''),
-        }));
-        log('账号联动', `已偷取小号 #${msg.smallId} 的 ${harvested.length} 块成熟土地`, {
-            module: 'friend', event: '联动巡查', result: 'ok', landIds: harvested,
-        });
-    } finally {
-        try { await friendApi.leaveFriendFarm(Number(msg.smallGid)); } catch { /* ignore */ }
-    }
+    await runLinkedHarvest(msg, {
+        accountId: String(process.env.FARM_ACCOUNT_ID || ''),
+        getGid: () => Number(getUserState()?.gid) || 0,
+        isAlive: () => Boolean(loginReady && isRunning),
+        getAutomation,
+        enterFriendFarm: (gid: number) => friendApi.enterFriendFarm(gid),
+        leaveFriendFarm: (gid: number) => friendApi.leaveFriendFarm(gid),
+        stealHarvest: (gid: number, landIds: number[]) => friendApi.stealHarvest(gid, landIds),
+        log,
+        logWarn,
+        sendToMaster,
+    });
 }
 
 // 接收主进程指令
@@ -1529,10 +1466,33 @@ onMasterMessage(async (msg: any) => {
                 });
             });
         } else if (msg.type === 'linked_harvest_actor') {
-            // 小号侧：记录大号的偷取回执，作为放行自己收获的凭据。
-            if (linkedHarvest && typeof linkedHarvest.acceptActor === 'function') {
-                linkedHarvest.acceptActor(process.env.FARM_ACCOUNT_ID || '', getUserState()?.gid, msg);
-            }
+            // 小号侧：收到大号的偷取回执，绑定证据后才放行自己的收获。
+            try {
+                const linked = require('../services/linked-harvest');
+                // 兜底：回执里带 mainGid，本地即记住「这个大号不能当好友偷」，
+                // 不依赖 master 下发 config 的时序（config 可能早于大号登录、取不到 gid）。
+                linked.rememberProtectedGid(msg?.mainGid);
+                if (linkedHarvest && typeof linkedHarvest.acceptActor === 'function') {
+                    const accepted = linkedHarvest.acceptActor(
+                        process.env.FARM_ACCOUNT_ID || '',
+                        getUserState()?.gid,
+                        msg,
+                        (reason: string) => log('账号联动', `大号偷取回执未采纳：${reason}`, {
+                            module: 'friend', event: '联动回执', result: 'rejected',
+                            accountId: String(process.env.FARM_ACCOUNT_ID || ''),
+                            linkId: String(msg?.linkId || ''),
+                            landIds: Array.isArray(msg?.landIds) ? msg.landIds : [],
+                        }),
+                    );
+                    if (accepted) {
+                        log('账号联动', `已采纳大号偷取回执（${Array.isArray(msg?.landIds) ? msg.landIds.length : 0} 块）`, {
+                            module: 'friend', event: '联动回执', result: 'ok',
+                            accountId: String(process.env.FARM_ACCOUNT_ID || ''),
+                            landIds: Array.isArray(msg?.landIds) ? msg.landIds : [],
+                        });
+                    }
+                }
+            } catch { /* 联动模块不可用时不阻塞消息循环 */ }
         } else if (msg.type === 'linked_planting_prompt') {
             require('../services/linked-planting-reminder').receivePlantingReminder(process.env.FARM_ACCOUNT_ID || '', msg);
         } else if (msg.type === 'reload_config') {
@@ -1952,6 +1912,7 @@ const READ_ONLY_PANEL_METHODS: ReadonlySet<string> = new Set([
     'getRanchAutomation',
     'getRanchActivityDirectorySnapshot',
     'getActivityDirectorySnapshot',
+    'getActivityGroupDetail',
     'getActivityCenterSnapshot',
     'getCurrentSeasonEvent',
     'getCurrentStellarActivity',
@@ -2296,6 +2257,9 @@ async function handleApiCall(msg: any): Promise<void> {
                     break;
                 case 'getRanchActivityDirectorySnapshot':
                     result = await require('../services/activity-center').getRanchActivityDirectorySnapshot();
+                    break;
+                case 'getActivityGroupDetail':
+                    result = await require('../services/activity-center').getActivityGroupDetail(args[0], args[1] ?? 1);
                     break;
                 case 'getActivityCenterSnapshot':
                     result = await require('../services/activity-center').getActivityCenterSnapshot();
