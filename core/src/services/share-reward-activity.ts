@@ -9,14 +9,22 @@ const { getItemById, getItemImageById } = require('../config/gameConfig');
 const { readActivityRound, invalidateActivityRound } = require('../utils/activity-round');
 
 // Operation numbers belong to the client protocol, not to an activity instance.
-// Verified against the 1.18.3.29_20261223 official encoder.
+// 1.18.x 使用 70/71/72/73/74；旧抓包（2026-09-24）为 69/70/71/72/73。
+// 雪乡围炉上线初期仍有服务端按旧编号返回 1034005，因此保留同语义旧编号做一次降级重试。
 const OPERATIONS = {
-    share: { cmd: 70, field: 'share_reward_share' },
-    milestones: { cmd: 71, field: 'share_reward_claim_milestones' },
-    logs: { cmd: 72, field: 'share_reward_get_logs' },
-    resolve: { cmd: 73, field: 'share_reward_resolve' },
-    daily: { cmd: 74, field: 'share_reward_claim_daily' },
+    share: { cmd: 70, legacyCmd: 69, field: 'share_reward_share' },
+    milestones: { cmd: 71, legacyCmd: 70, field: 'share_reward_claim_milestones' },
+    logs: { cmd: 72, legacyCmd: 71, field: 'share_reward_get_logs' },
+    resolve: { cmd: 73, legacyCmd: 72, field: 'share_reward_resolve' },
+    daily: { cmd: 74, legacyCmd: 73, field: 'share_reward_claim_daily' },
 } as const;
+
+const INVALID_ACTIVITY_PARAM = 1034005;
+
+function isInvalidActivityParam(error: any): boolean {
+    return Number(error?.code) === INVALID_ACTIVITY_PARAM
+        || /\bcode=1034005\b/.test(String(error?.message || ''));
+}
 
 const RESOLVE_MESSAGES: Record<number, string> = {
     0: '领取结果未知，请稍后查看领取日志',
@@ -197,11 +205,33 @@ async function performOperation(activityId: unknown, action: string, input: any)
     const params = action === 'logs'
         ? { page: -1, page_size: 100, tab: input?.tab === 0 ? 0 : 1 }
         : (action === 'resolve' ? { ark_token: arkToken } : {});
-    const body = types.AutumnOperateRequest.encode({ activity_id: instance.activityId, operate_type: operation.cmd, [operation.field]: params }).finish();
-    const response = await sendMsgAsync('gamepb.activitypb.ActivityService', 'Operate', body);
-    const reply = types.ActivityOperateReply.decode(response.body);
-    if (String(reply.activity_id) !== instance.activityId || toNum(reply.operate_type) !== operation.cmd || !reply[operation.field]) {
-        fail('SHARE_REWARD_RESPONSE_INVALID', '操作回包不完整，请刷新确认结果，勿重复提交');
+    const sendWithCommand = async (cmd: number) => {
+        const body = types.AutumnOperateRequest.encode({ activity_id: instance.activityId, operate_type: cmd, [operation.field]: params }).finish();
+        const response = await sendMsgAsync('gamepb.activitypb.ActivityService', 'Operate', body);
+        const reply = types.ActivityOperateReply.decode(response.body);
+        if (String(reply.activity_id) !== instance.activityId || toNum(reply.operate_type) !== cmd || !reply[operation.field]) {
+            fail('SHARE_REWARD_RESPONSE_INVALID', '操作回包不完整，请刷新确认结果，勿重复提交');
+        }
+        return reply;
+    };
+    let reply: any;
+    try {
+        reply = await sendWithCommand(operation.cmd);
+    }
+    catch (error) {
+        if (!isInvalidActivityParam(error)) throw error;
+        try {
+            reply = await sendWithCommand(operation.legacyCmd);
+        }
+        catch (legacyError) {
+            if (action === 'logs' && isInvalidActivityParam(legacyError)) {
+                fail('SHARE_LOGS_UNAVAILABLE', '领取日志暂时无法加载，不影响生成分享码和填写好友分享码');
+            }
+            if (action === 'share' && isInvalidActivityParam(legacyError)) {
+                fail('SHARE_REWARD_REJECTED', '暂未生成分享码，请确认背包里有「有福同享礼包」后再试');
+            }
+            throw legacyError;
+        }
     }
     // 写成功：作废本轮读快照（含网络层合并的 GetGroup），下一个 op 重新读最新状态。
     invalidateActivityRound();

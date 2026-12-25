@@ -23,6 +23,7 @@ const logs = ref<any[]>([])
 const logsLoading = ref(false)
 const logsTab = ref(0)
 const logsLoaded = ref(false)
+const logsError = ref('')
 const shareCode = ref('')
 const resolveCode = ref('')
 const resolveBusy = ref(false)
@@ -145,8 +146,6 @@ async function refresh() {
   try {
     const response = await api.get('/api/activity-center/winter-wish', { headers: headers() } as any)
     data.value = unwrap(response)
-    if (activeTab.value === 'share' && !logsLoaded.value)
-      void loadLogs()
   }
   catch (err: any) {
     error.value = errorText(err)
@@ -224,7 +223,8 @@ async function operateShare(action: 'share' | 'milestones') {
       notice.value = names.length ? `领取成功：${names.join('、')}` : '领取成功'
     }
     await refresh()
-    await loadLogs()
+    if (logsLoaded.value)
+      await loadLogs()
   }
   catch (err: any) {
     error.value = errorText(err)
@@ -311,6 +311,7 @@ async function loadLogs(tab = logsTab.value) {
     return
   logsTab.value = tab
   logsLoading.value = true
+  logsError.value = ''
   try {
     const response = await api.post('/api/activities/share-reward/2026122204/logs', { tab }, { headers: headers() } as any)
     const result = unwrap(response)
@@ -318,7 +319,9 @@ async function loadLogs(tab = logsTab.value) {
     logsLoaded.value = true
   }
   catch (err: any) {
-    error.value = errorText(err)
+    logs.value = []
+    logsLoaded.value = false
+    logsError.value = errorText(err) || '领取日志暂时无法加载'
   }
   finally {
     logsLoading.value = false
@@ -327,8 +330,6 @@ async function loadLogs(tab = logsTab.value) {
 
 function switchTab(tab: TabKey) {
   activeTab.value = tab
-  if (tab === 'share' && !logsLoaded.value)
-    void loadLogs()
 }
 
 function formatTime(sec: any) {
@@ -357,6 +358,7 @@ watch(currentAccountId, () => {
   lastDraw.value = null
   logs.value = []
   logsLoaded.value = false
+  logsError.value = ''
   logsTab.value = 0
   shareCode.value = ''
   resolveCode.value = ''
@@ -776,6 +778,15 @@ watch(currentAccountId, () => {
               </p>
               <p v-if="logsLoading" class="logs-empty">
                 加载中…
+              </p>
+              <p v-else-if="logsError" class="logs-empty">
+                {{ logsError }}
+                <button type="button" class="logs-retry" @click="loadLogs(logsTab)">
+                  重试
+                </button>
+              </p>
+              <p v-else-if="!logsLoaded" class="logs-empty">
+                点击上方「我领取的」或「我分享的」查看记录
               </p>
               <p v-else-if="!logs.length" class="logs-empty">
                 暂无领取记录
@@ -1794,6 +1805,16 @@ watch(currentAccountId, () => {
   color: #a58b6d;
   font-size: 12px;
   text-align: center;
+}
+.logs-retry {
+  margin-left: 6px;
+  padding: 2px 8px;
+  border: 1px solid #e3cfb1;
+  border-radius: 999px;
+  color: #9b5d1b;
+  background: #fff9ee;
+  font-size: 11px;
+  cursor: pointer;
 }
 .logs-list {
   margin: 0;

@@ -27,6 +27,8 @@ const ERROR_MESSAGES: Record<string, string> = {
     RARE_SHOP_RESULT_UNCONFIRMED: '购买结果与货架不符，请打开背包确认',
     RARE_SHOP_AD_TOKEN_MISSING: '广告凭据为空，请稍后重试',
     RARE_SHOP_AD_REPORT_FAILED: '广告观看未确认，货架尚未刷新',
+    SHARE_LOGS_UNAVAILABLE: '领取日志暂时无法加载，不影响生成分享码和填写好友分享码',
+    SHARE_REWARD_REJECTED: '暂未生成分享码，请确认背包里有「有福同享礼包」后再试',
 };
 
 function friendlyError(error: any): { code: string; message: string } {

@@ -5,11 +5,12 @@ const protobuf = require('protobufjs');
 const root = new protobuf.Root().loadSync(['activitypb.proto', 'autumn-activities.proto'].map(n => path.join(__dirname, '../src/proto', n)), { keepCase: true });
 const types = Object.fromEntries(['GetGroupRequest', 'GetGroupReply', 'AutumnOperateRequest', 'ActivityOperateReply'].map(name => [name, root.lookupType(`gamepb.activitypb.${name}`)]));
 const encode = (type, value) => type.encode(type.fromObject(value)).finish();
-function harness() {
-    const groups = { '2026092500': '2026092501', '2026110100': '2026110104' };
+function harness({ rejectInvalid = false, failAll = false } = {}) {
+    const groups = { '2026092500': '2026092501', '2026110100': '2026110104', '2026122200': '2026122204' };
     const calls = [];
     let wrongReply = false;
     let ended = false;
+    let rejectRemaining = rejectInvalid ? 1 : 0;
     const mock = (name, exports) => { const id = require.resolve(`../dist/${name}`); require.cache[id] = { id, filename: id, loaded: true, exports }; };
     mock('utils/proto', { types });
     mock('utils/utils', { toNum: Number, getServerTimeSec: () => 1000 });
@@ -23,7 +24,19 @@ function harness() {
         }
         const request = types.AutumnOperateRequest.toObject(types.AutumnOperateRequest.decode(body), { longs: String });
         calls.push(request);
-        return { body: encode(types.ActivityOperateReply, { activity_id: wrongReply ? '2026092501' : request.activity_id, operate_type: request.operate_type, share_reward_share: { granted_score: 5, ark_biz_param: Buffer.from('private') } }) };
+        if (failAll || rejectRemaining > 0) {
+            if (rejectRemaining > 0) rejectRemaining--;
+            throw Object.assign(new Error('gamepb.activitypb.ActivityService.Operate 错误: code=1034005 活动参数错误'), { code: 1034005, errorMessage: '活动参数错误' });
+        }
+        return {
+            body: encode(types.ActivityOperateReply, {
+                activity_id: wrongReply ? '2026092501' : request.activity_id,
+                operate_type: request.operate_type,
+                share_reward_share: { granted_score: 5, ark_biz_param: Buffer.from('private') },
+                share_reward_get_logs: { total: 0, logs: [] },
+                share_reward_claim_milestones: { claimed_tier_ids: [], rewards: [] },
+            }),
+        };
     } });
     const id = require.resolve('../dist/services/share-reward-activity'); delete require.cache[id];
     return { api: require(id), calls, wrong: () => wrongReply = true, end: () => ended = true };
@@ -46,4 +59,26 @@ test('wrong-instance replies and expired activities cannot be accepted', async (
     h.end();
     await assert.rejects(h.api.operateShareRewardActivity('2026110104', 'share'), /已经结束/);
     assert.equal(h.calls.length, 1);
+});
+test('snow wish share operations retry with legacy command numbers after 1034005', async () => {
+    const logs = harness({ rejectInvalid: true });
+    await logs.api.operateShareRewardActivity('2026122204', 'logs', { tab: 0 });
+    assert.deepEqual(logs.calls.map(row => row.operate_type), ['72', '71']);
+    assert.equal(logs.calls[1].share_reward_get_logs.tab, 0);
+    const share = harness({ rejectInvalid: true });
+    const result = await share.api.operateShareRewardActivity('2026122204', 'share');
+    assert.deepEqual(share.calls.map(row => row.operate_type), ['70', '69']);
+    assert.equal(result.result.granted_score, '5');
+});
+test('snow wish logs and share failures become user-facing messages instead of raw gateway errors', async () => {
+    const logs = harness({ failAll: true });
+    await assert.rejects(
+        logs.api.operateShareRewardActivity('2026122204', 'logs', { tab: 0 }),
+        error => error.code === 'SHARE_LOGS_UNAVAILABLE' && /不影响生成分享码/.test(error.message),
+    );
+    const share = harness({ failAll: true });
+    await assert.rejects(
+        share.api.operateShareRewardActivity('2026122204', 'share'),
+        error => error.code === 'SHARE_REWARD_REJECTED' && /有福同享礼包/.test(error.message),
+    );
 });

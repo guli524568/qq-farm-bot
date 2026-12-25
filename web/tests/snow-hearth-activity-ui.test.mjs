@@ -29,6 +29,11 @@ test('雪乡围炉玩法页与官方素材齐全', () => {
   assert.match(page, /\/api\/activity-center\/winter-wish/)
   assert.match(page, /\/api\/activities\/share-reward\/2026122204\/\$\{action\}/)
   assert.match(page, /\/api\/activities\/share-reward\/2026122204\/resolve/)
+  // 有福同享的领取日志改为点击日志页签后加载，失败只停留在日志区内，不再污染整页错误条。
+  assert.doesNotMatch(page, /function switchTab\([\s\S]{0,160}loadLogs\(\)/)
+  assert.match(page, /const logsError = ref\(''\)/)
+  assert.match(page, /logsError\.value = errorText\(err\)/)
+  assert.match(page, /点击上方「我领取的」或「我分享的」查看记录/)
   for (const asset of [
     'icon_skinLottery.png',
     'img_SkinLotteryCoreWinSure_title.png',
