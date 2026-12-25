@@ -42,6 +42,12 @@ const settingStore = useSettingStore()
 
 type SettingsTab = 'account' | 'friend-apply' | 'farm-config' | 'ranch-config' | 'activity-config' | 'notification' | 'system-settings' | 'system' | 'system-update'
 const settingsTabKeys: SettingsTab[] = ['account', 'friend-apply', 'farm-config', 'ranch-config', 'activity-config', 'notification', 'system-settings', 'system', 'system-update']
+// 版本更新仅管理员可访问；通知设置与连接设备保留入口，普通用户只看到无权限说明；
+// 全局设置保留口令码兑换，其余管理员配置卡片隐藏。
+const ADMIN_ONLY_TABS: SettingsTab[] = ['system-update']
+function isTabAllowed(tab: SettingsTab | null): tab is SettingsTab {
+  return tab !== null && (userStore.isAdmin || !ADMIN_ONLY_TABS.includes(tab))
+}
 // 旧标签仍可能出现在收藏夹或外部链接里，统一折到新分类上。
 const LEGACY_TAB_ALIAS: Record<string, SettingsTab> = {
   'strategy': 'farm-config',
@@ -59,7 +65,13 @@ function normalizeTab(value: string): SettingsTab | null {
 }
 const storedTab = localStorage.getItem('settings-active-tab') || ''
 const queryTab = String(route.query.tab || '')
-const initialTab = normalizeTab(queryTab) || normalizeTab(storedTab) || 'account'
+const normalizedQueryTab = normalizeTab(queryTab)
+const normalizedStoredTab = normalizeTab(storedTab)
+const initialTab = isTabAllowed(normalizedQueryTab)
+  ? normalizedQueryTab
+  : isTabAllowed(normalizedStoredTab)
+    ? normalizedStoredTab
+    : 'account'
 const activeTab = ref<SettingsTab>(initialTab)
 const tabsNav = ref<HTMLElement | null>(null)
 const qqBotAnchor = ref<HTMLElement | null>(null)
@@ -76,8 +88,13 @@ watch(activeTab, (newTab) => {
 
 watch(() => route.query.tab, (value) => {
   const nextTab = normalizeTab(String(value || ''))
-  if (nextTab && nextTab !== activeTab.value)
+  if (isTabAllowed(nextTab) && nextTab !== activeTab.value)
     activeTab.value = nextTab
+})
+
+watch(() => userStore.isAdmin, () => {
+  if (!isTabAllowed(activeTab.value))
+    activeTab.value = 'account'
 })
 
 const tabs = [
@@ -91,6 +108,7 @@ const tabs = [
   { key: 'system', label: '连接设备', icon: 'i-carbon-settings-services' },
   { key: 'system-update', label: '版本更新', icon: 'i-carbon-cloud-download' },
 ] as const
+const visibleTabs = computed(() => tabs.filter(tab => isTabAllowed(tab.key)))
 
 async function scrollActiveTabIntoView() {
   await nextTick()
@@ -143,7 +161,8 @@ onMounted(async () => {
   }
   if (currentAccountId.value)
     await loadStrategyData(currentAccountId.value)
-  await Promise.all([loadSystemConfig(), loadDevicePresets()])
+  if (userStore.isAdmin)
+    await Promise.all([loadSystemConfig(), loadDevicePresets()])
   await scrollActiveTabIntoView()
 })
 
@@ -917,7 +936,7 @@ async function handleResetSystemConfig() {
         </div>
         <nav ref="tabsNav" class="settings-categories" aria-label="设置分类">
           <button
-            v-for="tab in tabs"
+            v-for="tab in visibleTabs"
             :key="tab.key"
             :data-settings-tab="tab.key"
             class="settings-category"
@@ -1026,111 +1045,116 @@ async function handleResetSystemConfig() {
 
         <!-- 通知设置 -->
         <div v-else-if="activeTab === 'notification'" class="space-y-4">
-          <h3 class="text-[length:var(--text-title)] text-[var(--theme-text)] font-bold">
-            通知设置
-          </h3>
-          <p class="text-xs text-[var(--muted-text)] -mt-2">
-            账号离线后的推送渠道与清理策略
-          </p>
-          <section class="farm-card rounded-lg p-4">
-            <div class="mb-4 flex items-start gap-3">
-              <div class="h-9 w-9 flex shrink-0 items-center justify-center rounded-lg bg-[color-mix(in_srgb,var(--theme-primary)_12%,transparent)] text-[var(--theme-primary)]">
-                <span class="i-carbon-notification text-xl" />
-              </div>
-              <div>
-                <h4 class="text-[length:var(--text-headline)] text-[var(--theme-text)] font-bold">
-                  下线提醒
-                </h4>
-                <p class="mt-0.5 text-xs text-[var(--muted-text)]">
-                  配置账号离线后的通知与清理
-                </p>
-              </div>
-            </div>
-
-            <!-- 多渠道推送：一个实例可同时启用多个渠道，逐条测试、逐条开关。 -->
-            <PushChannelsManager
-              :config="localOffline"
-              :saving="offlineSaving || settingStore.supportsPushChannels === null"
-              :supports-channels="settingStore.supportsPushChannels !== false"
-              @save-channel="handleSaveChannel"
-              @configure-qq-bot="scrollToQqBotCard"
-            />
-
-            <!-- 发件箱是全局的：所有「邮箱」推送渠道共用这一份 SMTP 配置。 -->
-            <SmtpSettings class="mt-4" />
-
-            <!-- QQ 机器人推送：与邮件/钉钉等渠道并列，独立开关、独立绑定。 -->
-            <div ref="qqBotAnchor" class="scroll-mt-4">
-              <QQBotPushSettings class="mt-4" />
-            </div>
-
-            <fieldset class="mt-4">
-              <legend class="mb-2 text-sm text-[var(--theme-text)] font-medium">
-                通知类型
-              </legend>
-              <div class="grid grid-cols-1 gap-2 sm:grid-cols-2">
-                <div class="flex items-center justify-between gap-3">
-                  <span class="text-sm text-[var(--muted-text)]">账号离线</span>
-                  <BaseSwitch v-model="localOffline.notificationTypes!.offline" label="账号离线" />
+          <template v-if="userStore.isAdmin">
+            <h3 class="text-[length:var(--text-title)] text-[var(--theme-text)] font-bold">
+              通知设置
+            </h3>
+            <p class="text-xs text-[var(--muted-text)] -mt-2">
+              账号离线后的推送渠道与清理策略
+            </p>
+            <section class="farm-card rounded-lg p-4">
+              <div class="mb-4 flex items-start gap-3">
+                <div class="h-9 w-9 flex shrink-0 items-center justify-center rounded-lg bg-[color-mix(in_srgb,var(--theme-primary)_12%,transparent)] text-[var(--theme-primary)]">
+                  <span class="i-carbon-notification text-xl" />
                 </div>
-                <div class="flex items-center justify-between gap-3">
-                  <span class="text-sm text-[var(--muted-text)]">神秘商人到货</span>
-                  <BaseSwitch v-model="localOffline.notificationTypes!.mysteryArrival" label="神秘商人到货" />
-                </div>
-                <div class="flex items-center justify-between gap-3">
-                  <span class="text-sm text-[var(--muted-text)]">神秘商人自动购买</span>
-                  <BaseSwitch v-model="localOffline.notificationTypes!.mysteryPurchase" label="神秘商人自动购买" />
-                </div>
-                <div class="flex items-center justify-between gap-3">
-                  <span class="text-sm text-[var(--muted-text)]">稀有商店购买</span>
-                  <BaseSwitch v-model="localOffline.notificationTypes!.rareShopPurchase" label="稀有商店购买" />
+                <div>
+                  <h4 class="text-[length:var(--text-headline)] text-[var(--theme-text)] font-bold">
+                    下线提醒
+                  </h4>
+                  <p class="mt-0.5 text-xs text-[var(--muted-text)]">
+                    配置账号离线后的通知与清理
+                  </p>
                 </div>
               </div>
-            </fieldset>
 
-            <div class="grid grid-cols-1 mt-3 gap-3 sm:grid-cols-2">
-              <BaseInput
-                v-model="localOffline.title"
-                label="标题"
-                type="text"
-                placeholder="提醒标题"
+              <!-- 多渠道推送：一个实例可同时启用多个渠道，逐条测试、逐条开关。 -->
+              <PushChannelsManager
+                :config="localOffline"
+                :saving="offlineSaving || settingStore.supportsPushChannels === null"
+                :supports-channels="settingStore.supportsPushChannels !== false"
+                @save-channel="handleSaveChannel"
+                @configure-qq-bot="scrollToQqBotCard"
               />
-              <BaseInput
-                v-model.number="localOffline.offlineDeleteSec"
-                label="离线删除账号 (秒)"
-                type="number"
-                min="0"
-                placeholder="0 表示不删除"
-              />
-              <BaseInput
-                v-model="localOffline.msg"
-                label="内容"
-                type="text"
-                placeholder="提醒内容"
-                class="sm:col-span-2"
-              />
-            </div>
 
-            <div class="mt-3 flex justify-end gap-2 border-t pt-3">
-              <BaseButton
-                variant="primary"
-                size="sm"
-                :loading="offlineTesting"
-                :disabled="offlineSaving"
-                @click="handleTestOffline"
-              >
-                测试通知
-              </BaseButton>
-              <BaseButton
-                variant="primary"
-                size="sm"
-                :loading="offlineSaving"
-                :disabled="offlineTesting"
-                @click="handleSaveOffline"
-              >
-                保存下线提醒设置
-              </BaseButton>
-            </div>
+              <!-- 发件箱是全局的：所有「邮箱」推送渠道共用这一份 SMTP 配置。 -->
+              <SmtpSettings class="mt-4" />
+
+              <!-- QQ 机器人推送：与邮件/钉钉等渠道并列，独立开关、独立绑定。 -->
+              <div ref="qqBotAnchor" class="scroll-mt-4">
+                <QQBotPushSettings class="mt-4" />
+              </div>
+
+              <fieldset class="mt-4">
+                <legend class="mb-2 text-sm text-[var(--theme-text)] font-medium">
+                  通知类型
+                </legend>
+                <div class="grid grid-cols-1 gap-2 sm:grid-cols-2">
+                  <div class="flex items-center justify-between gap-3">
+                    <span class="text-sm text-[var(--muted-text)]">账号离线</span>
+                    <BaseSwitch v-model="localOffline.notificationTypes!.offline" label="账号离线" />
+                  </div>
+                  <div class="flex items-center justify-between gap-3">
+                    <span class="text-sm text-[var(--muted-text)]">神秘商人到货</span>
+                    <BaseSwitch v-model="localOffline.notificationTypes!.mysteryArrival" label="神秘商人到货" />
+                  </div>
+                  <div class="flex items-center justify-between gap-3">
+                    <span class="text-sm text-[var(--muted-text)]">神秘商人自动购买</span>
+                    <BaseSwitch v-model="localOffline.notificationTypes!.mysteryPurchase" label="神秘商人自动购买" />
+                  </div>
+                  <div class="flex items-center justify-between gap-3">
+                    <span class="text-sm text-[var(--muted-text)]">稀有商店购买</span>
+                    <BaseSwitch v-model="localOffline.notificationTypes!.rareShopPurchase" label="稀有商店购买" />
+                  </div>
+                </div>
+              </fieldset>
+
+              <div class="grid grid-cols-1 mt-3 gap-3 sm:grid-cols-2">
+                <BaseInput
+                  v-model="localOffline.title"
+                  label="标题"
+                  type="text"
+                  placeholder="提醒标题"
+                />
+                <BaseInput
+                  v-model.number="localOffline.offlineDeleteSec"
+                  label="离线删除账号 (秒)"
+                  type="number"
+                  min="0"
+                  placeholder="0 表示不删除"
+                />
+                <BaseInput
+                  v-model="localOffline.msg"
+                  label="内容"
+                  type="text"
+                  placeholder="提醒内容"
+                  class="sm:col-span-2"
+                />
+              </div>
+
+              <div class="mt-3 flex justify-end gap-2 border-t pt-3">
+                <BaseButton
+                  variant="primary"
+                  size="sm"
+                  :loading="offlineTesting"
+                  :disabled="offlineSaving"
+                  @click="handleTestOffline"
+                >
+                  测试通知
+                </BaseButton>
+                <BaseButton
+                  variant="primary"
+                  size="sm"
+                  :loading="offlineSaving"
+                  :disabled="offlineTesting"
+                  @click="handleSaveOffline"
+                >
+                  保存下线提醒设置
+                </BaseButton>
+              </div>
+            </section>
+          </template>
+          <section v-else class="farm-card rounded-lg p-4 text-sm text-[var(--muted-text)]">
+            通知设置仅管理员可配置。
           </section>
         </div>
 
@@ -1140,10 +1164,10 @@ async function handleResetSystemConfig() {
             全局设置
           </h3>
           <p class="text-xs text-[var(--muted-text)] -mt-2">
-            服务器连接、时区与客户端设备参数，保存后下次登录生效
+            {{ userStore.isAdmin ? '服务器连接、时区与客户端设备参数，保存后下次登录生效' : '输入游戏口令码兑换奖励' }}
           </p>
 
-          <section class="farm-card rounded-lg p-4">
+          <section v-if="userStore.isAdmin" class="farm-card rounded-lg p-4">
             <div class="mb-4 flex items-start gap-3">
               <div class="h-9 w-9 flex shrink-0 items-center justify-center rounded-lg bg-[color-mix(in_srgb,var(--theme-primary)_12%,transparent)] text-[var(--theme-primary)]">
                 <span class="i-carbon-settings-adjust text-xl" />
@@ -1269,7 +1293,7 @@ async function handleResetSystemConfig() {
             </div>
           </section>
 
-          <section class="farm-card rounded-lg p-4">
+          <section v-if="userStore.isAdmin" class="farm-card rounded-lg p-4">
             <div class="mb-4 flex items-start gap-3">
               <div class="h-9 w-9 flex shrink-0 items-center justify-center rounded-lg bg-[color-mix(in_srgb,var(--theme-primary)_12%,transparent)] text-[var(--theme-primary)]">
                 <span class="i-carbon-password text-xl" />
@@ -1323,7 +1347,7 @@ async function handleResetSystemConfig() {
           <!-- 官方资源热同步：CDN 拉配置/图标写覆盖层并热重载。
                面板自身没有标题栏（上游是套在 SettingsSection 里），本地 tab 版没有那个组件，
                这里用本地 farm-card 风格补一层，保持与本分区其它卡片一致。 -->
-          <section class="farm-card rounded-lg p-4">
+          <section v-if="userStore.isAdmin" class="farm-card rounded-lg p-4">
             <div class="mb-4 flex items-start gap-3">
               <div class="h-9 w-9 flex shrink-0 items-center justify-center rounded-lg bg-[color-mix(in_srgb,var(--theme-primary)_12%,transparent)] text-[var(--theme-primary)]">
                 <span class="i-carbon-cloud-download text-xl" />
@@ -1343,78 +1367,83 @@ async function handleResetSystemConfig() {
 
         <!-- 连接设备 -->
         <div v-else-if="activeTab === 'system'" class="space-y-4">
-          <h3 class="text-[length:var(--text-title)] text-[var(--theme-text)] font-bold">
-            连接设备
-          </h3>
-          <p class="text-xs text-[var(--muted-text)] -mt-2">
-            添加账号时可用的扫码登录方式与 QQ 扫码服务参数
-          </p>
+          <template v-if="userStore.isAdmin">
+            <h3 class="text-[length:var(--text-title)] text-[var(--theme-text)] font-bold">
+              连接设备
+            </h3>
+            <p class="text-xs text-[var(--muted-text)] -mt-2">
+              添加账号时可用的扫码登录方式与 QQ 扫码服务参数
+            </p>
 
-          <section class="farm-card rounded-lg p-4">
-            <div class="mb-4 flex items-start gap-3">
-              <div class="h-9 w-9 flex shrink-0 items-center justify-center rounded-lg bg-[color-mix(in_srgb,var(--theme-primary)_12%,transparent)] text-[var(--theme-primary)]">
-                <span class="i-carbon-login text-xl" />
+            <section class="farm-card rounded-lg p-4">
+              <div class="mb-4 flex items-start gap-3">
+                <div class="h-9 w-9 flex shrink-0 items-center justify-center rounded-lg bg-[color-mix(in_srgb,var(--theme-primary)_12%,transparent)] text-[var(--theme-primary)]">
+                  <span class="i-carbon-login text-xl" />
+                </div>
+                <div>
+                  <h4 class="text-[length:var(--text-headline)] text-[var(--theme-text)] font-bold">
+                    登录设置
+                  </h4>
+                  <p class="mt-0.5 text-xs text-[var(--muted-text)]">
+                    控制添加账号时可用的扫码登录方式
+                  </p>
+                </div>
               </div>
-              <div>
-                <h4 class="text-[length:var(--text-headline)] text-[var(--theme-text)] font-bold">
-                  登录设置
-                </h4>
-                <p class="mt-0.5 text-xs text-[var(--muted-text)]">
-                  控制添加账号时可用的扫码登录方式
+
+              <div class="grid grid-cols-1 gap-2 sm:grid-cols-2">
+                <div class="border border-[var(--surface-border)] rounded-lg bg-[color-mix(in_srgb,var(--surface-2)_70%,transparent)] p-3">
+                  <BaseSwitch v-model="localLoginSettings.wechatQrLogin" label="微信扫码登录" />
+                </div>
+                <div class="border border-[var(--surface-border)] rounded-lg bg-[color-mix(in_srgb,var(--surface-2)_70%,transparent)] p-3">
+                  <BaseSwitch v-model="localLoginSettings.qqQrLogin" label="QQ扫码登录" />
+                </div>
+              </div>
+
+              <div
+                v-if="localLoginSettings.qqQrLogin"
+                class="grid grid-cols-1 mt-4 gap-3 border border-[var(--surface-border)] rounded-lg bg-[color-mix(in_srgb,var(--surface-2)_70%,transparent)] p-4 sm:grid-cols-2"
+              >
+                <BaseInput
+                  v-model="localLoginSettings.napCatEndpoint"
+                  label="QQ 扫码服务地址"
+                  type="text"
+                  placeholder="http://127.0.0.1:8787"
+                />
+                <BaseInput
+                  v-model="localLoginSettings.napCatSignature"
+                  label="接口签名（API_SIGNING_SECRET）"
+                  type="password"
+                  placeholder="填写 qq-miniapp-auth 的 API_SIGNING_SECRET"
+                />
+                <p class="text-xs text-[var(--muted-text)] leading-5 sm:col-span-2">
+                  填写 qq-miniapp-auth 服务的访问地址和 API_SIGNING_SECRET；不是 NapCat WebUI 的 6099 地址。
                 </p>
               </div>
-            </div>
 
-            <div class="grid grid-cols-1 gap-2 sm:grid-cols-2">
-              <div class="border border-[var(--surface-border)] rounded-lg bg-[color-mix(in_srgb,var(--surface-2)_70%,transparent)] p-3">
-                <BaseSwitch v-model="localLoginSettings.wechatQrLogin" label="微信扫码登录" />
+              <div class="mt-3 flex flex-wrap items-center justify-end gap-2 border-t pt-3">
+                <BaseButton
+                  variant="outline"
+                  size="sm"
+                  :loading="loginSettingsTesting"
+                  :disabled="loginSettingsSaving"
+                  @click="handleTestLoginSettings"
+                >
+                  测试连接
+                </BaseButton>
+                <BaseButton
+                  variant="primary"
+                  size="sm"
+                  :loading="loginSettingsSaving"
+                  :disabled="loginSettingsTesting"
+                  @click="handleSaveLoginSettings"
+                >
+                  保存登录设置
+                </BaseButton>
               </div>
-              <div class="border border-[var(--surface-border)] rounded-lg bg-[color-mix(in_srgb,var(--surface-2)_70%,transparent)] p-3">
-                <BaseSwitch v-model="localLoginSettings.qqQrLogin" label="QQ扫码登录" />
-              </div>
-            </div>
-
-            <div
-              v-if="localLoginSettings.qqQrLogin"
-              class="grid grid-cols-1 mt-4 gap-3 border border-[var(--surface-border)] rounded-lg bg-[color-mix(in_srgb,var(--surface-2)_70%,transparent)] p-4 sm:grid-cols-2"
-            >
-              <BaseInput
-                v-model="localLoginSettings.napCatEndpoint"
-                label="QQ 扫码服务地址"
-                type="text"
-                placeholder="http://127.0.0.1:8787"
-              />
-              <BaseInput
-                v-model="localLoginSettings.napCatSignature"
-                label="接口签名（API_SIGNING_SECRET）"
-                type="password"
-                placeholder="填写 qq-miniapp-auth 的 API_SIGNING_SECRET"
-              />
-              <p class="sm:col-span-2 text-xs leading-5 text-[var(--muted-text)]">
-                填写 qq-miniapp-auth 服务的访问地址和 API_SIGNING_SECRET；不是 NapCat WebUI 的 6099 地址。
-              </p>
-            </div>
-
-            <div class="mt-3 flex flex-wrap items-center justify-end gap-2 border-t pt-3">
-              <BaseButton
-                variant="outline"
-                size="sm"
-                :loading="loginSettingsTesting"
-                :disabled="loginSettingsSaving"
-                @click="handleTestLoginSettings"
-              >
-                测试连接
-              </BaseButton>
-              <BaseButton
-                variant="primary"
-                size="sm"
-                :loading="loginSettingsSaving"
-                :disabled="loginSettingsTesting"
-                @click="handleSaveLoginSettings"
-              >
-                保存登录设置
-              </BaseButton>
-            </div>
+            </section>
+          </template>
+          <section v-else class="farm-card rounded-lg p-4 text-sm text-[var(--muted-text)]">
+            连接设备仅管理员可配置。
           </section>
         </div>
 

@@ -1,12 +1,20 @@
 {
   "major": 3,
   "minor": 75,
-  "patch": 1,
-  "build": 575,
-  "version": "3.75.1",
-  "updatedAt": "2026-12-25T05:02:01.128Z",
-  "lastCommit": "d6954316",
+  "patch": 2,
+  "build": 576,
+  "version": "3.75.2",
+  "updatedAt": "2026-12-25T05:40:46.234Z",
+  "lastCommit": "b6e6176f",
   "history": [
+    {
+      "version": "3.75.2",
+      "build": 576,
+      "date": "2026-12-25",
+      "summary": "修复普通用户设置页权限提示并隐藏管理员专属选项",
+      "commit": "b6e6176f",
+      "type": "patch"
+    },
     {
       "version": "3.75.1",
       "build": 575,

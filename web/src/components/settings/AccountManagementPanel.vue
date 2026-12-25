@@ -577,7 +577,7 @@ async function refreshWxCredentials() {
       </div>
     </template>
 
-    <AccountKeepAliveCard @notify="notify" />
+    <AccountKeepAliveCard v-if="isAdmin" @notify="notify" />
 
     <AccountModal
       :show="showModal"
