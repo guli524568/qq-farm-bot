@@ -1045,116 +1045,115 @@ async function handleResetSystemConfig() {
 
         <!-- 通知设置 -->
         <div v-else-if="activeTab === 'notification'" class="space-y-4">
-          <template v-if="userStore.isAdmin">
-            <h3 class="text-[length:var(--text-title)] text-[var(--theme-text)] font-bold">
-              通知设置
-            </h3>
-            <p class="text-xs text-[var(--muted-text)] -mt-2">
-              账号离线后的推送渠道与清理策略
+          <h3 class="text-[length:var(--text-title)] text-[var(--theme-text)] font-bold">
+            通知设置
+          </h3>
+          <p class="text-xs text-[var(--muted-text)] -mt-2">
+            账号离线后的推送渠道与清理策略
+          </p>
+          <section class="farm-card rounded-lg p-4">
+            <div class="mb-4 flex items-start gap-3">
+              <div class="h-9 w-9 flex shrink-0 items-center justify-center rounded-lg bg-[color-mix(in_srgb,var(--theme-primary)_12%,transparent)] text-[var(--theme-primary)]">
+                <span class="i-carbon-notification text-xl" />
+              </div>
+              <div>
+                <h4 class="text-[length:var(--text-headline)] text-[var(--theme-text)] font-bold">
+                  下线提醒
+                </h4>
+                <p class="mt-0.5 text-xs text-[var(--muted-text)]">
+                  配置账号离线后的通知与清理
+                </p>
+              </div>
+            </div>
+
+            <!-- 多渠道推送：一个实例可同时启用多个渠道，逐条测试、逐条开关。 -->
+            <PushChannelsManager
+              :config="localOffline"
+              :saving="offlineSaving || settingStore.supportsPushChannels === null"
+              :supports-channels="settingStore.supportsPushChannels !== false"
+              :allow-qq-bot="userStore.isAdmin"
+              @save-channel="handleSaveChannel"
+              @configure-qq-bot="scrollToQqBotCard"
+            />
+
+            <!-- 发件箱是全局的：所有「邮箱」推送渠道共用这一份 SMTP 配置。 -->
+            <SmtpSettings v-if="userStore.isAdmin" class="mt-4" />
+
+            <!-- QQ 机器人推送：与邮件/钉钉等渠道并列，独立开关、独立绑定。 -->
+            <div v-if="userStore.isAdmin" ref="qqBotAnchor" class="scroll-mt-4">
+              <QQBotPushSettings class="mt-4" />
+            </div>
+            <p v-if="!userStore.isAdmin" class="mt-4 text-xs text-[var(--muted-text)] leading-relaxed">
+              邮件发件箱（SMTP）与 QQ 机器人推送由管理员统一配置；当前账号可配置自己的推送渠道、通知类型与提醒内容。
             </p>
-            <section class="farm-card rounded-lg p-4">
-              <div class="mb-4 flex items-start gap-3">
-                <div class="h-9 w-9 flex shrink-0 items-center justify-center rounded-lg bg-[color-mix(in_srgb,var(--theme-primary)_12%,transparent)] text-[var(--theme-primary)]">
-                  <span class="i-carbon-notification text-xl" />
+
+            <fieldset class="mt-4">
+              <legend class="mb-2 text-sm text-[var(--theme-text)] font-medium">
+                通知类型
+              </legend>
+              <div class="grid grid-cols-1 gap-2 sm:grid-cols-2">
+                <div class="flex items-center justify-between gap-3">
+                  <span class="text-sm text-[var(--muted-text)]">账号离线</span>
+                  <BaseSwitch v-model="localOffline.notificationTypes!.offline" label="账号离线" />
                 </div>
-                <div>
-                  <h4 class="text-[length:var(--text-headline)] text-[var(--theme-text)] font-bold">
-                    下线提醒
-                  </h4>
-                  <p class="mt-0.5 text-xs text-[var(--muted-text)]">
-                    配置账号离线后的通知与清理
-                  </p>
+                <div class="flex items-center justify-between gap-3">
+                  <span class="text-sm text-[var(--muted-text)]">神秘商人到货</span>
+                  <BaseSwitch v-model="localOffline.notificationTypes!.mysteryArrival" label="神秘商人到货" />
+                </div>
+                <div class="flex items-center justify-between gap-3">
+                  <span class="text-sm text-[var(--muted-text)]">神秘商人自动购买</span>
+                  <BaseSwitch v-model="localOffline.notificationTypes!.mysteryPurchase" label="神秘商人自动购买" />
+                </div>
+                <div class="flex items-center justify-between gap-3">
+                  <span class="text-sm text-[var(--muted-text)]">稀有商店购买</span>
+                  <BaseSwitch v-model="localOffline.notificationTypes!.rareShopPurchase" label="稀有商店购买" />
                 </div>
               </div>
+            </fieldset>
 
-              <!-- 多渠道推送：一个实例可同时启用多个渠道，逐条测试、逐条开关。 -->
-              <PushChannelsManager
-                :config="localOffline"
-                :saving="offlineSaving || settingStore.supportsPushChannels === null"
-                :supports-channels="settingStore.supportsPushChannels !== false"
-                @save-channel="handleSaveChannel"
-                @configure-qq-bot="scrollToQqBotCard"
+            <div class="grid grid-cols-1 mt-3 gap-3 sm:grid-cols-2">
+              <BaseInput
+                v-model="localOffline.title"
+                label="标题"
+                type="text"
+                placeholder="提醒标题"
               />
+              <BaseInput
+                v-model.number="localOffline.offlineDeleteSec"
+                label="离线删除账号 (秒)"
+                type="number"
+                min="0"
+                placeholder="0 表示不删除"
+              />
+              <BaseInput
+                v-model="localOffline.msg"
+                label="内容"
+                type="text"
+                placeholder="提醒内容"
+                class="sm:col-span-2"
+              />
+            </div>
 
-              <!-- 发件箱是全局的：所有「邮箱」推送渠道共用这一份 SMTP 配置。 -->
-              <SmtpSettings class="mt-4" />
-
-              <!-- QQ 机器人推送：与邮件/钉钉等渠道并列，独立开关、独立绑定。 -->
-              <div ref="qqBotAnchor" class="scroll-mt-4">
-                <QQBotPushSettings class="mt-4" />
-              </div>
-
-              <fieldset class="mt-4">
-                <legend class="mb-2 text-sm text-[var(--theme-text)] font-medium">
-                  通知类型
-                </legend>
-                <div class="grid grid-cols-1 gap-2 sm:grid-cols-2">
-                  <div class="flex items-center justify-between gap-3">
-                    <span class="text-sm text-[var(--muted-text)]">账号离线</span>
-                    <BaseSwitch v-model="localOffline.notificationTypes!.offline" label="账号离线" />
-                  </div>
-                  <div class="flex items-center justify-between gap-3">
-                    <span class="text-sm text-[var(--muted-text)]">神秘商人到货</span>
-                    <BaseSwitch v-model="localOffline.notificationTypes!.mysteryArrival" label="神秘商人到货" />
-                  </div>
-                  <div class="flex items-center justify-between gap-3">
-                    <span class="text-sm text-[var(--muted-text)]">神秘商人自动购买</span>
-                    <BaseSwitch v-model="localOffline.notificationTypes!.mysteryPurchase" label="神秘商人自动购买" />
-                  </div>
-                  <div class="flex items-center justify-between gap-3">
-                    <span class="text-sm text-[var(--muted-text)]">稀有商店购买</span>
-                    <BaseSwitch v-model="localOffline.notificationTypes!.rareShopPurchase" label="稀有商店购买" />
-                  </div>
-                </div>
-              </fieldset>
-
-              <div class="grid grid-cols-1 mt-3 gap-3 sm:grid-cols-2">
-                <BaseInput
-                  v-model="localOffline.title"
-                  label="标题"
-                  type="text"
-                  placeholder="提醒标题"
-                />
-                <BaseInput
-                  v-model.number="localOffline.offlineDeleteSec"
-                  label="离线删除账号 (秒)"
-                  type="number"
-                  min="0"
-                  placeholder="0 表示不删除"
-                />
-                <BaseInput
-                  v-model="localOffline.msg"
-                  label="内容"
-                  type="text"
-                  placeholder="提醒内容"
-                  class="sm:col-span-2"
-                />
-              </div>
-
-              <div class="mt-3 flex justify-end gap-2 border-t pt-3">
-                <BaseButton
-                  variant="primary"
-                  size="sm"
-                  :loading="offlineTesting"
-                  :disabled="offlineSaving"
-                  @click="handleTestOffline"
-                >
-                  测试通知
-                </BaseButton>
-                <BaseButton
-                  variant="primary"
-                  size="sm"
-                  :loading="offlineSaving"
-                  :disabled="offlineTesting"
-                  @click="handleSaveOffline"
-                >
-                  保存下线提醒设置
-                </BaseButton>
-              </div>
-            </section>
-          </template>
-          <section v-else class="farm-card rounded-lg p-4 text-sm text-[var(--muted-text)]">
-            通知设置仅管理员可配置。
+            <div class="mt-3 flex justify-end gap-2 border-t pt-3">
+              <BaseButton
+                variant="primary"
+                size="sm"
+                :loading="offlineTesting"
+                :disabled="offlineSaving"
+                @click="handleTestOffline"
+              >
+                测试通知
+              </BaseButton>
+              <BaseButton
+                variant="primary"
+                size="sm"
+                :loading="offlineSaving"
+                :disabled="offlineTesting"
+                @click="handleSaveOffline"
+              >
+                保存下线提醒设置
+              </BaseButton>
+            </div>
           </section>
         </div>
 

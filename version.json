@@ -1,12 +1,20 @@
 {
   "major": 3,
   "minor": 75,
-  "patch": 2,
-  "build": 576,
-  "version": "3.75.2",
-  "updatedAt": "2026-12-25T05:40:46.234Z",
-  "lastCommit": "b6e6176f",
+  "patch": 3,
+  "build": 577,
+  "version": "3.75.3",
+  "updatedAt": "2026-12-25T06:39:24.082Z",
+  "lastCommit": "7fbc22c8",
   "history": [
+    {
+      "version": "3.75.3",
+      "build": 577,
+      "date": "2026-12-25",
+      "summary": "优化普通账号通知配置：独立保存并隔离管理员配置",
+      "commit": "7fbc22c8",
+      "type": "patch"
+    },
     {
       "version": "3.75.2",
       "build": 576,

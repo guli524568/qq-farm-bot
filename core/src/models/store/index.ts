@@ -3,6 +3,29 @@ const globalConfig = require('./global-config');
 const accountConfig = require('./account-config');
 const accounts = require('./accounts');
 const harvestLinks = require('./harvest-links');
+const userNotifications = require('./user-notifications');
+
+function getOfflineReminderForUser(userId: unknown) {
+    const key = String(userId || '').trim();
+    if (!key || key === 'admin') return globalConfig.getOfflineReminder();
+    return userNotifications.getUserOfflineReminder(key);
+}
+
+function setOfflineReminderForUser(userId: unknown, cfg: Record<string, any> = {}) {
+    const key = String(userId || '').trim();
+    if (!key) throw new Error('缺少用户信息');
+    if (key === 'admin') return globalConfig.setOfflineReminder(cfg);
+    return userNotifications.setUserOfflineReminder(key, cfg);
+}
+
+function getOfflineReminderForAccount(accountId: unknown) {
+    const id = String(accountId || '').trim();
+    if (!id) return globalConfig.getOfflineReminder();
+    const all = accounts.getAccounts().accounts || [];
+    const account = all.find((item: any) => String(item?.id || '') === id);
+    const ownerId = String(account?.ownerId || 'admin').trim() || 'admin';
+    return getOfflineReminderForUser(ownerId);
+}
 
 module.exports = {
     // Account config
@@ -70,6 +93,9 @@ module.exports = {
     setLoginSettings: globalConfig.setLoginSettings,
     getOfflineReminder: globalConfig.getOfflineReminder,
     setOfflineReminder: globalConfig.setOfflineReminder,
+    getOfflineReminderForUser,
+    setOfflineReminderForUser,
+    getOfflineReminderForAccount,
     getQqBotPush: globalConfig.getQqBotPush,
     setQqBotPush: globalConfig.setQqBotPush,
     getSmtp: globalConfig.getSmtp,

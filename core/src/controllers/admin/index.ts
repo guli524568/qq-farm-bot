@@ -215,7 +215,6 @@ function startAdminServer(dataProvider: any): void {
         '/api/system/game-resources',
         '/api/system/plant-images',
         '/api/settings/qq-bot-push',
-        '/api/settings/offline-reminder',
         '/api/settings/system-config',
         '/api/settings/login-config',
         '/api/settings/device-presets',

@@ -138,11 +138,11 @@ function setLoginSettings(cfg: Partial<LoginSettings> | undefined): LoginSetting
     return getLoginSettings();
 }
 
-function setOfflineReminder(cfg: Partial<Omit<OfflineReminder, 'notificationTypes'>> & {
+function applyOfflineReminderPatch(currentInput: OfflineReminder | undefined, cfg: Partial<Omit<OfflineReminder, 'notificationTypes'>> & {
     notificationTypes?: Partial<OfflineReminder['notificationTypes']>;
     enabled?: boolean;
 } = {}): OfflineReminder {
-    const current = getOfflineReminder();
+    const current = normalizeOfflineReminder(currentInput);
     let channels = cfg.channels ?? current.channels;
     if (!cfg.channels && cfg.enabled !== undefined) {
         const selected = singlePushChannel(current, cfg);
@@ -164,10 +164,17 @@ function setOfflineReminder(cfg: Partial<Omit<OfflineReminder, 'notificationType
             if (configured) channels.unshift(selected);
         }
     }
-    const next = normalizeOfflineReminder({
+    return normalizeOfflineReminder({
         ...current, ...cfg, channels,
         notificationTypes: { ...current.notificationTypes, ...cfg.notificationTypes },
     });
+}
+
+function setOfflineReminder(cfg: Partial<Omit<OfflineReminder, 'notificationTypes'>> & {
+    notificationTypes?: Partial<OfflineReminder['notificationTypes']>;
+    enabled?: boolean;
+} = {}): OfflineReminder {
+    const next = applyOfflineReminderPatch(getOfflineReminder(), cfg);
     saveGlobalConfig({ offlineReminder: next });
     return getOfflineReminder();
 }
@@ -274,6 +281,8 @@ module.exports = {
     setLoginSettings,
     getOfflineReminder,
     setOfflineReminder,
+    normalizeOfflineReminder,
+    applyOfflineReminderPatch,
     getSmtp,
     setSmtp,
     getQqBotPush,

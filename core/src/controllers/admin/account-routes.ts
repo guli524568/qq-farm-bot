@@ -27,7 +27,26 @@ const {
     handleApiError,
     getAccountList,
     resolveAccId,
+    getCurrentAuth,
+    isAdminAuth,
 } = require('./middleware');
+
+function getRequestAuth(req: Request): any {
+    const auth = (req as any).authUser || getCurrentAuth();
+    return auth && typeof auth === 'object' ? auth : null;
+}
+
+function getOfflineReminderForRequest(req: Request) {
+    const auth = getRequestAuth(req);
+    if (!auth || isAdminAuth(auth)) return store.getOfflineReminder();
+    return store.getOfflineReminderForUser(String(auth.userId || ''));
+}
+
+function setOfflineReminderForRequest(req: Request, body: any) {
+    const auth = getRequestAuth(req);
+    if (!auth || isAdminAuth(auth)) return store.setOfflineReminder(body);
+    return store.setOfflineReminderForUser(String(auth.userId || ''), body);
+}
 
 function mountAccountRoutes(app: Application, ctx: AdminContext): void {
 
@@ -497,15 +516,15 @@ function mountAccountRoutes(app: Application, ctx: AdminContext): void {
                 if (typeof body.enabled !== 'boolean' || !body.channel) {
                     error = '请指定要修改的渠道和启用状态';
                 } else {
-                    error = pushChannelError(singlePushChannel(store.getOfflineReminder(), body), body.enabled);
+                    error = pushChannelError(singlePushChannel(getOfflineReminderForRequest(req), body), body.enabled);
                 }
             } else if (['channel', 'endpoint', 'token', 'secret'].some(key => Object.hasOwn(body, key))) {
-                const saved = store.getOfflineReminder();
+                const saved = getOfflineReminderForRequest(req);
                 const entry = singlePushChannel(saved, body);
                 error = pushChannelError(entry, entry.channel !== saved.channel);
             }
             if (error) return res.status(400).json({ ok: false, error });
-            res.json({ ok: true, data: store.setOfflineReminder(body) });
+            res.json({ ok: true, data: setOfflineReminderForRequest(req, body) });
         } catch (e: any) {
             handleApiError(res, e);
         }
@@ -515,7 +534,7 @@ function mountAccountRoutes(app: Application, ctx: AdminContext): void {
     app.post('/api/settings/offline-reminder/test', async (req: Request, res: Response) => {
         try {
             const body = req.body || {};
-            const saved = store.getOfflineReminder();
+            const saved = getOfflineReminderForRequest(req);
             const single = ['channel', 'endpoint', 'token', 'secret'].some(key => Object.hasOwn(body, key));
             let targets: OfflineReminderChannel[];
             if (single) {
@@ -586,9 +605,7 @@ function mountAccountRoutes(app: Application, ctx: AdminContext): void {
             const goldenBugKeepCount = accountConfig ? accountConfig.goldenBugKeepCount : 0;
             const goldenBugRoundLimit = accountConfig ? accountConfig.goldenBugRoundLimit : 24;
             const ui = store.getUI();
-            const offlineReminder = store.getOfflineReminder
-                ? store.getOfflineReminder()
-                : { channel: 'webhook', endpoint: '', token: '', secret: '', title: '账号下线提醒', msg: '账号下线', offlineDeleteSec: 0 };
+            const offlineReminder = getOfflineReminderForRequest(req);
             res.json({ ok: true, data: { intervals, strategy, preferredSeed, friendQuietHours, automation, stealDelaySeconds, plantOrderRandom, plantDelaySeconds, fertilizerBuyOrganicCount, fertilizerBuyOrganicThresholdHours, fertilizerBuyNormalCount, fertilizerBuyNormalThresholdHours, fertilizerBuyCheckIntervalMinutes, bagSeedPriority, bagSeedMultiLandReservationEnabled, bagSeedLandTypes, bagSeedFallbackStrategy, prioritize2x2Crops, autoAcceptFriendMinLevel, autoAcceptRequireOwnLevel, autoAcceptHarvestStealEnabled, autoAcceptHarvestStealHarvest, autoAcceptHarvestStealSteal, ui, offlineReminder, emailClaimHour, goldenBugKeepCount, goldenBugRoundLimit } });
         } catch (e: any) {
             handleApiError(res, e);

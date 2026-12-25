@@ -32,12 +32,15 @@ const props = defineProps<{
   config: OfflineConfig
   supportsChannels: boolean
   saving?: boolean
+  allowQqBot?: boolean
 }>()
 
 const emit = defineEmits<{
   (e: 'saveChannel', change: PushChannelChange, onDone: (ok: boolean) => void): void
   (e: 'configureQqBot'): void
 }>()
+
+const showQqBot = computed(() => props.allowQqBot !== false)
 
 const toast = useToastStore()
 const qqBotStore = useQqBotPushStore()
@@ -99,7 +102,7 @@ const summaryItems = computed<ChannelListItem[]>(() => {
       statusClass: enabled ? 'on' : 'off',
     }
   })
-  if (qqBotConfigured.value || qqBotActive.value)
+  if (showQqBot.value && (qqBotConfigured.value || qqBotActive.value))
     items.push(qqBotItem.value)
   return items
 })
@@ -134,7 +137,7 @@ const sortedChannelItems = computed<ChannelListItem[]>(() => {
         statusClass: enabled ? 'on' as const : configured ? 'off' as const : 'empty' as const,
       }
     })
-  if (matches('qq 机器人') || matches('qqbot'))
+  if (showQqBot.value && (matches('qq 机器人') || matches('qqbot')))
     list.push(qqBotItem.value)
 
   return list.sort((a, b) => {
@@ -192,7 +195,8 @@ const modalBusy = computed(() => Boolean(props.saving) || channelTesting.value)
 function openListModal() {
   searchQuery.value = ''
   listOpen.value = true
-  qqBotStore.ensureLoaded().catch(() => {})
+  if (showQqBot.value)
+    qqBotStore.ensureLoaded().catch(() => {})
 }
 
 function openQqBotConfig() {

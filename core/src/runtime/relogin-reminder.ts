@@ -24,14 +24,22 @@ function createReloginReminderService(options: ReloginReminderOptions) {
     // 账号 → 最近一次实际推送时间（毫秒）
     const lastReminderAt: Map<string, number> = new Map();
 
-    function getOfflineAutoDeleteMs(): number {
-        const cfg = store.getOfflineReminder ? store.getOfflineReminder() : null;
+    function resolveReminderConfig(accountId?: string) {
+        if (accountId && typeof store.getOfflineReminderForAccount === 'function') {
+            const ownerConfig = store.getOfflineReminderForAccount(accountId);
+            if (ownerConfig) return ownerConfig;
+        }
+        return store.getOfflineReminder ? store.getOfflineReminder() : null;
+    }
+
+    function getOfflineAutoDeleteMs(accountId?: string): number {
+        const cfg = resolveReminderConfig(accountId);
         const sec = Math.max(0, Number.parseInt(cfg?.offlineDeleteSec, 10) || 0);
         return sec === 0 ? Infinity : sec * 1000;
     }
 
     async function sendConfiguredPush(payload: { candidates?: PushNotification[]; title?: string; content?: string; accountId?: string; accountName?: string; logLabel?: string } = {}): Promise<void> {
-        const cfg = store.getOfflineReminder();
+        const cfg = resolveReminderConfig(payload.accountId);
         const enabled = normalizeNotificationTypes(cfg?.notificationTypes);
         // 同一轮仅发送第一条允许的提醒，优先保留原有的合并购买消息。
         const notification = payload.candidates ? payload.candidates.find(item => item && enabled[item.type] === true) : payload;
@@ -105,7 +113,7 @@ function createReloginReminderService(options: ReloginReminderOptions) {
                 }
             }
 
-            const cfg = store.getOfflineReminder ? store.getOfflineReminder() : null;
+            const cfg = resolveReminderConfig(accountId);
             if (!cfg) {
                 log('错误', '未找到下线提醒配置');
                 return;

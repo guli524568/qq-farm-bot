@@ -5,8 +5,9 @@ import test from 'node:test'
 
 const settings = readFileSync(new URL('../src/views/Settings.vue', import.meta.url), 'utf8')
 const accountPanel = readFileSync(new URL('../src/components/settings/AccountManagementPanel.vue', import.meta.url), 'utf8')
+const pushChannels = readFileSync(new URL('../src/components/settings/PushChannelsManager.vue', import.meta.url), 'utf8')
 
-test('普通用户隐藏版本更新入口，通知设置与连接设备保留入口但只显示权限说明，全局设置保留口令码兑换', () => {
+test('普通用户隐藏版本更新入口，通知设置与连接设备保留入口，全局设置保留口令码兑换', () => {
   assert.match(settings, /const ADMIN_ONLY_TABS: SettingsTab\[\] = \['system-update'\]/)
   assert.match(settings, /const visibleTabs = computed\(\(\) => tabs\.filter\(tab => isTabAllowed\(tab\.key\)\)\)/)
   assert.match(settings, /v-for="tab in visibleTabs"/)
@@ -14,10 +15,21 @@ test('普通用户隐藏版本更新入口，通知设置与连接设备保留�
   assert.match(settings, /isTabAllowed\(normalizedQueryTab\)/)
   assert.match(settings, /isTabAllowed\(normalizedStoredTab\)/)
   assert.match(settings, /<GiftCodeRedeemCard \/>/, '口令码兑换对普通用户保留')
-  assert.match(settings, /通知设置仅管理员可配置。/)
+  assert.doesNotMatch(settings, /通知设置仅管理员可配置。/, '普通用户也需要配置自己的通知，不能再显示权限占位')
+  assert.match(settings, /v-else-if="activeTab === 'notification'"[\s\S]*?<PushChannelsManager/, '普通用户也要展示推送渠道与通知设置')
+  assert.match(settings, /:allow-qq-bot="userStore\.isAdmin"/, 'QQ 机器人渠道仅管理员可见')
+  assert.match(settings, /<SmtpSettings v-if="userStore\.isAdmin" class="mt-4" \/>/, '全局 SMTP 发件箱仅管理员配置')
+  assert.match(settings, /<div v-if="userStore\.isAdmin" ref="qqBotAnchor" class="scroll-mt-4">/, 'QQ 机器人配置卡片仅管理员挂载')
   assert.match(settings, /连接设备仅管理员可配置。/)
-  assert.match(settings, /v-else-if="activeTab === 'notification'"[\s\S]*?<template v-if="userStore\.isAdmin">/, '通知设置入口保留，但管理员内容仅管理员挂载')
   assert.match(settings, /v-else-if="activeTab === 'system'"[\s\S]*?<template v-if="userStore\.isAdmin">/, '连接设备入口保留，但管理员内容仅管理员挂载')
+})
+
+test('普通用户通知设置不显示 QQ 机器人渠道，也不请求管理员接口', () => {
+  assert.match(pushChannels, /allowQqBot\?: boolean/)
+  assert.match(pushChannels, /const showQqBot = computed\(\(\) => props\.allowQqBot !== false\)/)
+  assert.match(pushChannels, /if \(showQqBot\.value && \(qqBotConfigured\.value \|\| qqBotActive\.value\)\)/)
+  assert.match(pushChannels, /if \(showQqBot\.value && \(matches\('qq 机器人'\) \|\| matches\('qqbot'\)\)\)/)
+  assert.match(pushChannels, /if \(showQqBot\.value\)\s+qqBotStore\.ensureLoaded\(\)/)
 })
 
 test('修改管理员密码、运行环境与官方资源同步仅管理员可见', () => {

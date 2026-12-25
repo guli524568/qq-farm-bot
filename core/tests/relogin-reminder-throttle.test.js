@@ -91,3 +91,30 @@ test('钉钉既没有地址也没有 token 时一个请求都不发', async () =
 
     assert.equal(sent.length, 0, '渠道配置不完整时不该调用推送');
 });
+
+test('普通账号的提醒与自动删除时长按所属用户配置，管理员全局配置不受影响', async () => {
+    const sent = [];
+    const configs = {
+        admin: webhookConfig({ endpoint: 'https://admin.example/hook', title: '管理员提醒', offlineDeleteSec: 0 }),
+        user: webhookConfig({ endpoint: 'https://user.example/hook', title: '用户提醒', offlineDeleteSec: 120 }),
+    };
+    const service = createReloginReminderService({
+        store: {
+            getOfflineReminder: () => configs.admin,
+            getOfflineReminderForAccount: accountId => accountId === 'user-account' ? configs.user : configs.admin,
+        },
+        sendPushooMessage: async (payload) => {
+            sent.push(payload);
+            return { ok: true };
+        },
+        log: () => {},
+    });
+
+    await service.triggerOfflineReminder({ accountId: 'user-account', accountName: '甲', reason: 'kickout:x' });
+
+    assert.equal(sent.length, 1);
+    assert.equal(sent[0].endpoint, 'https://user.example/hook');
+    assert.match(sent[0].title, /^用户提醒/);
+    assert.equal(service.getOfflineAutoDeleteMs('user-account'), 120000);
+    assert.equal(service.getOfflineAutoDeleteMs('admin-account'), Infinity);
+});
