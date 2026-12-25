@@ -35,18 +35,30 @@ test('公告 store 走真实接口并区分最新公告未读状态', () => {
   assert.match(store, /function markAllSeen\(\)/)
 })
 
-test('公告弹窗限制在视口内并提供缩小按钮与恢复入口', () => {
+test('公告弹窗限制在视口内且历史内容区域可上下滚动', () => {
   assert.match(center, /max-height: min\(86vh, 760px\)/, '为不支持 dvh 的浏览器保留 vh 回退，避免弹窗超出窗口')
   assert.match(center, /max-height: min\(86dvh, 760px\)/)
   assert.match(center, /overflow: hidden;/)
-  assert.match(center, /class="announcement-minimize"/)
-  assert.match(center, /aria-label="缩小公告"/)
-  assert.match(center, /@click="minimizeModal"/)
-  assert.match(center, /minimized\.value = true/)
-  assert.match(center, /showModal\.value = false/)
-  assert.match(center, /class="announcement-restore"/)
-  assert.match(center, /aria-label="展开公告"/)
-  assert.match(center, /@click="restoreModal"/)
+  assert.match(center, /\.announcement-card > :deep\(\.n-card-content\)/, 'Naive UI 实际内容区类名是 n-card-content')
+  assert.match(center, /overflow-y: auto;/)
+  assert.match(center, /-webkit-overflow-scrolling: touch;/)
+  assert.doesNotMatch(center, /\.n-card__content|\.n-card__header/, '不能写错 Naive UI 类名导致滚动样式不生效')
+  assert.match(loginPopup, /\.announcement-login-card > :deep\(\.n-card-content\)/)
+  assert.doesNotMatch(loginPopup, /\.n-card__content|\.n-card__header/)
+  assert.doesNotMatch(center, /class="announcement-minimize"|class="announcement-restore"/, '缩小按钮不在弹窗右上角，而是挂在历史公告单条内容旁')
+})
+
+test('历史公告内容旁提供类似 Token 卡片的收起/展开按钮', () => {
+  assert.match(center, /const expandedAnnouncementIds = ref<Record<string, boolean>>\(\{\}\)/)
+  assert.match(center, /function isLongAnnouncement\(content: string\): boolean/)
+  assert.match(center, /function isAnnouncementCollapsed\(id: string\): boolean/)
+  assert.match(center, /function toggleAnnouncementContent\(id: string\)/)
+  assert.match(center, /class="announcement-item-toggle"/)
+  assert.match(center, /@click="toggleAnnouncementContent\(item\.id\)"/)
+  assert.match(center, /isAnnouncementCollapsed\(item\.id\) \? '展开' : '收起'/)
+  assert.match(center, /i-carbon-chevron-down|i-carbon-chevron-up/)
+  assert.match(center, /class="announcement-content-wrap"/)
+  assert.match(center, /\.announcement-content-wrap\.is-collapsed \.announcement-content/)
 })
 
 test('管理员发布公告时可选择登录弹窗提醒', () => {

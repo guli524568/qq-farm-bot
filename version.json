@@ -1,12 +1,20 @@
 {
   "major": 3,
   "minor": 75,
-  "patch": 0,
-  "build": 573,
-  "version": "3.75.0",
-  "updatedAt": "2026-12-25T04:33:28.671Z",
-  "lastCommit": "f331df6d",
+  "patch": 1,
+  "build": 575,
+  "version": "3.75.1",
+  "updatedAt": "2026-12-25T05:02:01.128Z",
+  "lastCommit": "d6954316",
   "history": [
+    {
+      "version": "3.75.1",
+      "build": 575,
+      "date": "2026-12-25",
+      "summary": "修复公告历史内容折叠与滚动，恢复设置界面原状",
+      "commit": "d6954316",
+      "type": "patch"
+    },
     {
       "version": "3.75.0",
       "build": 573,

@@ -15,11 +15,12 @@ const toast = useToastStore()
 const userStore = useUserStore()
 
 const showModal = ref(false)
-const minimized = ref(false)
 const publishing = ref(false)
 const formError = ref('')
 const formNotice = ref('')
 const form = reactive({ title: '', content: '', loginPopup: false })
+// 历史公告默认收起超长内容，点击单条公告右上角即可展开/收起，布局参考侧栏 Token 卡片。
+const expandedAnnouncementIds = ref<Record<string, boolean>>({})
 let pollTimer: ReturnType<typeof setInterval> | null = null
 
 const isAdmin = computed(() => userStore.isAdmin)
@@ -39,7 +40,6 @@ function formatTime(value?: number): string {
 async function openModal() {
   formError.value = ''
   formNotice.value = ''
-  minimized.value = false
   showModal.value = true
   await announcementStore.fetchAnnouncements()
   if (!announcementStore.error)
@@ -50,24 +50,26 @@ function closeModal() {
   if (publishing.value)
     return
   showModal.value = false
-  minimized.value = false
-}
-
-function minimizeModal() {
-  if (publishing.value)
-    return
-  minimized.value = true
-  showModal.value = false
-}
-
-function restoreModal() {
-  minimized.value = false
-  showModal.value = true
 }
 
 function onModalShowChange(value: boolean) {
-  if (!value && !minimized.value)
+  if (!value)
     closeModal()
+}
+
+function isLongAnnouncement(content: string): boolean {
+  return content.length > 180 || content.split('\n').length > 4
+}
+
+function isAnnouncementCollapsed(id: string): boolean {
+  return expandedAnnouncementIds.value[id] !== true
+}
+
+function toggleAnnouncementContent(id: string) {
+  expandedAnnouncementIds.value = {
+    ...expandedAnnouncementIds.value,
+    [id]: !expandedAnnouncementIds.value[id],
+  }
 }
 
 async function publish() {
@@ -139,18 +141,6 @@ onBeforeUnmount(() => {
         :closable="!publishing"
         @close="closeModal"
       >
-        <template #header-extra>
-          <button
-            type="button"
-            class="announcement-minimize"
-            aria-label="缩小公告"
-            :disabled="publishing"
-            @click="minimizeModal"
-          >
-            <span class="i-carbon-minimize" aria-hidden="true" />
-            缩小
-          </button>
-        </template>
         <div class="announcement-body">
           <div v-if="!isAdmin" class="announcement-role-hint">
             历史公告记录 · 仅管理员可以发布公告
@@ -242,13 +232,28 @@ onBeforeUnmount(() => {
                     <span v-if="index === 0" class="announcement-latest">最新</span>
                     <span v-if="item.loginPopup" class="announcement-login-flag">登录弹窗</span>
                   </h4>
-                  <time v-if="item.createdAt" class="announcement-time" :datetime="new Date(item.createdAt).toISOString()">
-                    {{ formatTime(item.createdAt) }}
-                  </time>
+                  <div class="announcement-item-side">
+                    <time v-if="item.createdAt" class="announcement-time" :datetime="new Date(item.createdAt).toISOString()">
+                      {{ formatTime(item.createdAt) }}
+                    </time>
+                    <button
+                      v-if="isLongAnnouncement(item.content)"
+                      type="button"
+                      class="announcement-item-toggle"
+                      :aria-expanded="!isAnnouncementCollapsed(item.id)"
+                      :aria-label="isAnnouncementCollapsed(item.id) ? `展开公告内容：${item.title}` : `收起公告内容：${item.title}`"
+                      @click="toggleAnnouncementContent(item.id)"
+                    >
+                      <span>{{ isAnnouncementCollapsed(item.id) ? '展开' : '收起' }}</span>
+                      <span :class="isAnnouncementCollapsed(item.id) ? 'i-carbon-chevron-down' : 'i-carbon-chevron-up'" aria-hidden="true" />
+                    </button>
+                  </div>
                 </div>
-                <p class="announcement-content">
-                  {{ item.content }}
-                </p>
+                <div class="announcement-content-wrap" :class="{ 'is-collapsed': isLongAnnouncement(item.content) && isAnnouncementCollapsed(item.id) }">
+                  <p class="announcement-content">
+                    {{ item.content }}
+                  </p>
+                </div>
                 <div class="announcement-meta">
                   {{ item.createdByName || '管理员' }} 发布
                 </div>
@@ -262,21 +267,6 @@ onBeforeUnmount(() => {
         </div>
       </NCard>
     </NModal>
-
-    <Teleport to="body">
-      <button
-        v-if="minimized"
-        type="button"
-        class="announcement-restore"
-        aria-label="展开公告"
-        @click="restoreModal"
-      >
-        <span class="i-carbon-notification" aria-hidden="true" />
-        <span>公告</span>
-        <span v-if="announcementStore.hasUnread" class="announcement-restore-dot" aria-hidden="true" />
-        <span class="i-carbon-maximize announcement-restore-icon" aria-hidden="true" />
-      </button>
-    </Teleport>
   </div>
 </template>
 
@@ -330,48 +320,18 @@ onBeforeUnmount(() => {
   overflow: hidden;
   box-sizing: border-box;
 }
-.announcement-card > :deep(.n-card__header) {
+.announcement-card > :deep(.n-card-header) {
   flex: none;
   align-items: center;
   gap: 8px;
 }
-.announcement-card > :deep(.n-card__content) {
+.announcement-card > :deep(.n-card-content) {
   flex: 1 1 auto;
   min-height: 0;
   overflow-y: auto;
   overscroll-behavior: contain;
+  -webkit-overflow-scrolling: touch;
   padding-top: 8px;
-}
-.announcement-card :deep(.n-card-header__extra) {
-  display: inline-flex;
-  align-items: center;
-}
-.announcement-minimize {
-  display: inline-flex;
-  align-items: center;
-  gap: 4px;
-  height: 28px;
-  padding: 0 10px;
-  border: 1px solid var(--surface-border);
-  border-radius: 999px;
-  color: var(--muted-text);
-  background: var(--surface-2);
-  font-size: var(--text-caption, 12px);
-  cursor: pointer;
-  transition:
-    color 150ms,
-    border-color 150ms,
-    background 150ms;
-}
-.announcement-minimize:hover:not(:disabled),
-.announcement-minimize:focus-visible {
-  color: var(--theme-primary);
-  border-color: var(--theme-primary);
-  background: var(--surface-1);
-}
-.announcement-minimize:disabled {
-  opacity: 0.5;
-  cursor: not-allowed;
 }
 .announcement-login-option {
   display: flex;
@@ -400,40 +360,6 @@ onBeforeUnmount(() => {
 }
 .announcement-login-option :deep(.base-switch) {
   flex: none;
-}
-.announcement-restore {
-  position: fixed;
-  right: 20px;
-  bottom: 20px;
-  z-index: 1200;
-  display: inline-flex;
-  align-items: center;
-  gap: 8px;
-  height: 42px;
-  padding: 0 14px;
-  border: 1px solid var(--surface-border);
-  border-radius: 999px;
-  color: var(--theme-text);
-  background: var(--surface-1);
-  box-shadow: var(--surface-shadow);
-  font-size: var(--text-footnote, 13px);
-  font-weight: 600;
-  cursor: pointer;
-}
-.announcement-restore:hover,
-.announcement-restore:focus-visible {
-  color: var(--theme-primary);
-  border-color: var(--theme-primary);
-}
-.announcement-restore-dot {
-  width: 7px;
-  height: 7px;
-  border-radius: 50%;
-  background: var(--ui-danger);
-}
-.announcement-restore-icon {
-  color: var(--muted-text);
-  font-size: 15px;
 }
 .announcement-body {
   display: flex;
@@ -567,6 +493,12 @@ onBeforeUnmount(() => {
   justify-content: space-between;
   gap: 10px;
 }
+.announcement-item-side {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: 6px;
+}
 .announcement-item-title {
   display: flex;
   flex-wrap: wrap;
@@ -603,6 +535,48 @@ onBeforeUnmount(() => {
   line-height: 1.6;
   white-space: nowrap;
 }
+.announcement-item-toggle {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  padding: 2px 6px;
+  border: 0;
+  border-radius: 6px;
+  color: var(--muted-text);
+  background: transparent;
+  font-size: var(--text-caption, 12px);
+  line-height: 1.4;
+  white-space: nowrap;
+  cursor: pointer;
+  transition:
+    color 150ms,
+    background 150ms;
+}
+.announcement-item-toggle:hover,
+.announcement-item-toggle:focus-visible {
+  color: var(--theme-primary);
+  background: color-mix(in srgb, var(--theme-primary) 8%, transparent);
+}
+.announcement-item-toggle > span:last-child {
+  font-size: 14px;
+}
+.announcement-content-wrap {
+  position: relative;
+}
+.announcement-content-wrap.is-collapsed .announcement-content {
+  max-height: calc(1.7em * 4);
+  overflow: hidden;
+}
+.announcement-content-wrap.is-collapsed::after {
+  content: '';
+  position: absolute;
+  right: 0;
+  bottom: 0;
+  left: 0;
+  height: 2.4em;
+  background: linear-gradient(to bottom, transparent, var(--surface-1));
+  pointer-events: none;
+}
 .announcement-content {
   margin: 8px 0 0;
   color: var(--theme-text);
@@ -616,12 +590,6 @@ onBeforeUnmount(() => {
   color: var(--muted-text);
   font-size: var(--text-caption, 12px);
 }
-@media (max-width: 1023px) {
-  .announcement-restore {
-    right: 12px;
-    bottom: calc(76px + env(safe-area-inset-bottom, 0px));
-  }
-}
 @media (max-width: 639px) {
   .announcement-trigger {
     width: 36px;
@@ -630,6 +598,10 @@ onBeforeUnmount(() => {
   .announcement-item-head {
     flex-direction: column;
     gap: 4px;
+  }
+  .announcement-item-side {
+    justify-content: space-between;
+    width: 100%;
   }
   .announcement-login-option {
     align-items: flex-start;

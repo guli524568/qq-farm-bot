@@ -109,14 +109,15 @@ onMounted(async () => {
   overflow: hidden;
   box-sizing: border-box;
 }
-.announcement-login-card > :deep(.n-card__header) {
+.announcement-login-card > :deep(.n-card-header) {
   flex: none;
 }
-.announcement-login-card > :deep(.n-card__content) {
+.announcement-login-card > :deep(.n-card-content) {
   flex: 1 1 auto;
   min-height: 0;
   overflow-y: auto;
   overscroll-behavior: contain;
+  -webkit-overflow-scrolling: touch;
 }
 .announcement-login-body {
   display: flex;
