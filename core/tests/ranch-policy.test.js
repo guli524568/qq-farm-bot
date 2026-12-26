@@ -90,6 +90,21 @@ test('normalizePolicy：越界与非法值逐条拒绝', () => {
     assert.equal(policy.normalizePolicy({ ...policy.DEFAULT_POLICY, purchaseCount: 3 }).purchaseCount, 3);
 });
 
+test('随机好友放蚊子：独立于指定目标，且两项目标互斥', () => {
+    const random = policy.normalizePolicy({ ...policy.DEFAULT_POLICY, enabled: true, friendMosquitoRandom: true });
+    assert.equal(random.friendMosquitoRandom, true);
+    assert.equal(random.friendMosquito, false);
+    assert.equal(random.mosquitoTarget, '');
+    const slot = policy.SLOTS.find(row => row.key === 'friendMosquito');
+    assert.equal(policy.slotEnabled(random, slot), true);
+    assert.throws(() => policy.normalizePolicy({ ...policy.DEFAULT_POLICY, enabled: true, friendMosquito: true, friendMosquitoRandom: true, mosquitoTarget: '1' }), /只能选择一项/);
+    const projected = policy.projectPolicyToSwitches({ ...policy.DEFAULT_POLICY, enabled: true, friendMosquitoRandom: true });
+    assert.equal(projected.ranch_friend_mosquito, true, '旧设置页投影也应显示放蚊子已开启');
+    const reversed = policy.applySwitchesToPolicy({ ranch_friend_mosquito: true }, { ...policy.DEFAULT_POLICY, friendMosquitoRandom: true });
+    assert.equal(reversed.friendMosquitoRandom, false);
+    assert.equal(reversed.friendMosquito, true);
+});
+
 test('remainingBudget：放养额度按所有 place 记录汇总', () => {
     const state = { ...policy.DEFAULT_POLICY, stockCoop: true, cubDailyLimit: 10 };
     const usage = { 'place:1001': '3', 'place:1002': '2' };

@@ -22,6 +22,7 @@ watch(() => props.automation?.revision, () => {
         marketTicketReserve: value.policy.marketTicketReserve ?? 0,
         marketPineReserve: value.policy.marketPineReserve ?? 0,
         mosquitoDailyLimit: value.policy.mosquitoDailyLimit ?? 0,
+        friendMosquitoRandom: value.policy.friendMosquitoRandom === true,
         smartFeed: value.policy.smartFeed === true,
         smartFeedThreshold: value.policy.smartFeedThreshold ?? 0,
         mallGift: value.policy.mallGift === true,
@@ -398,8 +399,19 @@ const incomeActions = [
 const friendActions = [
   { key: 'friendSteal', name: '自动偷取好友牧场产物' },
   { key: 'friendClean', name: '自动帮好友清理牧场' },
+  { key: 'friendMosquitoRandom', name: '自动在随机好友牧场放蚊子' },
   { key: 'friendMosquito', name: '自动在指定好友牧场放蚊子' },
 ]
+function toggleFriendAction(key: string, event: Event) {
+  const checked = (event.target as HTMLInputElement).checked
+  draft.value[key] = checked
+  if (!checked)
+    return
+  if (key === 'friendMosquitoRandom')
+    draft.value.friendMosquito = false
+  else if (key === 'friendMosquito')
+    draft.value.friendMosquitoRandom = false
+}
 const sections = computed(() => {
   const p = draft.value
   const chosen = (list: { key: string }[]) => list.filter(a => p[a.key]).length
@@ -816,12 +828,12 @@ defineExpose({ showShine, showFeed })
         </h4>
         <div class="auto-list">
           <label v-for="action in friendActions" :key="action.key" class="automation-control action-row">
-            <input v-model="draft[action.key]" type="checkbox" role="switch" class="automation-switch"><span>{{ action.name }}</span>
+            <input :checked="draft[action.key] === true" type="checkbox" role="switch" class="automation-switch" @change="toggleFriendAction(action.key, $event)"><span>{{ action.name }}</span>
           </label>
         </div>
-        <section v-if="draft.friendMosquito" class="space-y-2">
+        <section v-if="draft.friendMosquito || draft.friendMosquitoRandom" class="space-y-2">
           <div class="automation-routine-grid">
-            <label class="automation-field">
+            <label v-if="draft.friendMosquito" class="automation-field">
               <span>好友 GID</span>
               <input v-model.trim="draft.mosquitoTarget" inputmode="numeric" required pattern="[1-9][0-9]{0,18}" maxlength="19" placeholder="填写一位好友的 GID">
             </label>
@@ -838,7 +850,9 @@ defineExpose({ showShine, showFeed })
             <span class="text-xs tabular-nums text-teal-800 dark:text-teal-200">今日已用 {{ automation.usage?.mosquito || 0 }} 次</span>
           </div>
           <p class="automation-note">
-            {{ followMosquitoQuota ? '自动跟随游戏总额度。' : '达到自定上限或游戏额度就停止。' }}每次帮助时放一只，单个栏舍已有 3 只会跳过。遵守黑名单和静默时段，换好友不重置用量。
+            {{ followMosquitoQuota ? '自动跟随游戏总额度。' : '达到自定上限或游戏额度就停止。' }}{{ draft.friendMosquitoRandom
+              ? '每次帮助时随机挑选一位可访问的好友牧场放一只，单个栏舍已有 3 只会跳过。遵守黑名单和静默时段，暂无可放栏舍时会换人重试。'
+              : '每次帮助时放一只，单个栏舍已有 3 只会跳过。遵守黑名单和静默时段，换好友不重置用量。' }}
           </p>
           <p v-if="automation.mosquitoRemaining != null" class="automation-note tabular-nums">上次放置后，游戏剩余 {{ automation.mosquitoRemaining }} 次</p>
           <p v-if="automation.mosquitoPending" class="automation-note" role="status">

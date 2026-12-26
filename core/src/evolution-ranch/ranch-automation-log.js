@@ -10,7 +10,10 @@ const AUTOMATION_LABELS = { activateLab: '自动启用培育所', research: '自
   upgrade: '自动开始设施升级', completeUpgrade: '自动完成设施升级',
   placeMosquito: '自动在指定好友牧场放蚊子',
   stealFriend: '自动偷取好友牧场产物', cleanFriend: '自动帮好友清理牧场' };
-const automaticLabel = slot => slot?.cans ? '罐头加速' : slot?.key === 'eggSale' ? '自动出售鸡蛋（任务）' : AUTOMATION_LABELS[slot?.action];
+const automaticLabel = (slot, policy) => slot?.cans ? '罐头加速'
+  : slot?.key === 'eggSale' ? '自动出售鸡蛋（任务）'
+    : slot?.key === 'friendMosquito' && policy?.friendMosquitoRandom ? '自动在随机好友牧场放蚊子'
+      : AUTOMATION_LABELS[slot?.action];
 const AUTO_STATUS = {
   shine_shelf: '先收取空位上的货架产物，保留闪耀幼崽和空位',
   shine_priority: '优先放养已有闪耀幼崽', shine_no_cub: '暂无可放养的闪耀幼崽', shine_full: '等窝舍腾出空位再放养',
@@ -144,8 +147,10 @@ function createAutomationStatus({ read, save, wallNow }) {
     const status = detail ? [reason, detail.failureStage, detail.failureKind, detail.failureCategory, detail.serverErrorCode].join(':')
       : reason && friendName ? [reason, friendName].join(':') : reason;
     const emptyPatrol = reason === 'no_friend_targets';
+    let labelPolicy;
     try {
       const data = read();
+      labelPolicy = data.automation?.policy;
       if (data.automation?.revision !== revision) return;
       const statuses = data.automationStatuses || {};
       if (statuses[slot.key] !== status) {
@@ -164,7 +169,7 @@ function createAutomationStatus({ read, save, wallNow }) {
     } catch { return; /* Observation must never block or corrupt automation. */ }
     if (!reason) return;
     const target = emptyPatrol ? '好友牧场巡查'
-      : slot.feed ? '智能供草' : slot.type === 1 ? '窝补齐' : slot.type === 2 ? '棚补齐' : automaticLabel(slot);
+      : slot.feed ? '智能供草' : slot.type === 1 ? '窝补齐' : slot.type === 2 ? '棚补齐' : automaticLabel(slot, labelPolicy);
     const result = ['facility_unconfirmed', 'shop_unconfirmed', 'scene_recovery', 'read_failed', 'result_unconfirmed'].includes(reason) ? 'paused' : 'skipped';
     const step = detail ? ` · ${readMessage(detail)}` : '';
     const subject = friendName ? `${target}（${friendName}）` : target;

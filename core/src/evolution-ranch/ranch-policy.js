@@ -14,7 +14,7 @@ const DEFAULT_POLICY = Object.freeze({ enabled: false, shineResearch: false, shi
   buyEnabled: false, shopId: '5', goodsId: '', purchaseCount: 1, currencyId: '1007', currencyDailyLimit: 0, currencyReserve: 0,
   stockCoop: false, stockShed: false, useGiantCubs: false, buyMissingCubs: true, stockBudgetMode: 'live', eggSale: false,
   sellProducts: false, friendSteal: false, friendClean: false, mallGift: false, albumRewards: false,
-  friendMosquito: false, mosquitoTarget: '', mosquitoDailyLimit: 0,
+  friendMosquito: false, friendMosquitoRandom: false, mosquitoTarget: '', mosquitoDailyLimit: 0,
   marketEnabled: false, marketAllGoods: false, marketItemIds: Object.freeze([]), marketPerItem: 1, marketDiscount: 80,
   marketDungLimit: 0, marketTicketLimit: 0, marketPineLimit: 0,
   marketDungReserve: 0, marketTicketReserve: 0, marketPineReserve: 0,
@@ -79,6 +79,7 @@ function fixedConfigured(policy, action) {
 
 function slotEnabled(policy, slot) {
   if (slot?.key === 'shineGifts') return policy.harvest === true;
+  if (slot?.key === 'friendMosquito') return Boolean(policy.friendMosquito || policy.friendMosquitoRandom);
   if (!slot || (!policy[slot.key] && !(slot.feed && policy.growGrass))) return false;
   const { action } = slot;
   if (slot.shine) return true;
@@ -185,6 +186,8 @@ function normalizePolicy(value, { previous, fromStorage = false } = {}) {
       result.canRefillReserve = result[keys.items];
     }
   }
+  if (result.friendMosquito && result.friendMosquitoRandom)
+    throw new Error('随机好友放蚊子与指定好友放蚊子只能选择一项');
   if (result.friendMosquito && !result.mosquitoTarget)
     throw new Error('请指定放蚊子的牧场好友');
   const upgrades = upgradeTargets(result);
@@ -510,7 +513,7 @@ function allowance(policy, plan, raw, usage, slot, now, nextCanRanchId) {
   if (currentSlot.key === 'eggSale') return plan.taskSale?.id === model.EGG_SALE_TASK
     && plan.costItems.every(row => row.id === model.EGG_ITEM);
   if (currentSlot.key === 'sellProducts') return plan.productSale === true && plan.costItems.length > 0;
-  if (plan.action === 'placeMosquito') return plan.payload.host_gid === policy.mosquitoTarget
+  if (plan.action === 'placeMosquito') return (policy.friendMosquitoRandom ? !!plan.payload.host_gid : plan.payload.host_gid === policy.mosquitoTarget)
     && plan.count === 1 && !plan.costItems.length && mosquitoAllowed(policy, usage);
   if (currentSlot.friend) return !!plan.payload.host_gid && plan.costItems.length === 0;
   if (currentSlot.feed || currentSlot.type || plan.action === 'buy' || plan.action === 'addGrass') {

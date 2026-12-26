@@ -132,6 +132,7 @@ export const DEFAULT_POLICY = Object.freeze({
     friendClean: false,
     mallGift: false,
     friendMosquito: false,
+    friendMosquitoRandom: false,
     mosquitoTarget: '',
     mosquitoDailyLimit: 0,
     marketEnabled: false,
@@ -195,6 +196,7 @@ function fixedConfigured(policy: any, action: string): boolean {
 
 /** evolution `ranch-policy.slotEnabled`：槽位是否真正可执行。 */
 export function slotEnabled(policy: any, slot: any): boolean {
+    if (slot?.key === 'friendMosquito') return Boolean(policy.friendMosquito || policy.friendMosquitoRandom);
     if (!slot || (!policy[slot.key] && !(slot.feed && policy.growGrass)))
         return false;
     const { action } = slot;
@@ -282,7 +284,7 @@ export function projectPolicyToSwitches(policy: any): Record<string, boolean> {
         ranch_grass_buy: Boolean(grass && (p.smartFeed || p.buyMissingCubs)),
         ranch_friend_steal: Boolean(p.friendSteal),
         ranch_friend_clean: Boolean(p.friendClean),
-        ranch_friend_mosquito: Boolean(p.friendMosquito),
+        ranch_friend_mosquito: Boolean(p.friendMosquito || p.friendMosquitoRandom),
         ranch_market_organic: marketAny,
         ...marketByCurrency,
     };
@@ -346,7 +348,10 @@ export function applySwitchesToPolicy(switches: Record<string, any>, current?: a
     }
     if (has('ranch_friend_steal')) policy.friendSteal = val('ranch_friend_steal');
     if (has('ranch_friend_clean')) policy.friendClean = val('ranch_friend_clean');
-    if (has('ranch_friend_mosquito')) policy.friendMosquito = val('ranch_friend_mosquito');
+    if (has('ranch_friend_mosquito')) {
+        policy.friendMosquito = val('ranch_friend_mosquito');
+        policy.friendMosquitoRandom = false;
+    }
     if (has('ranch_market_organic') || has('ranch_market_organic_poop') || has('ranch_market_organic_pinecone')) {
         const anyOn = (has('ranch_market_organic') && val('ranch_market_organic'))
             || (has('ranch_market_organic_poop') && val('ranch_market_organic_poop'))
@@ -440,6 +445,8 @@ export function normalizePolicy(value: any, { previous, fromStorage = false }: {
             result[key] = value[key] === '' ? '' : positiveId(value[key]);
         }
     }
+    if (result.friendMosquito && result.friendMosquitoRandom)
+        fail('随机好友放蚊子与指定好友放蚊子只能选择一项');
     if (result.friendMosquito && (!result.mosquitoTarget || !Number.isInteger(value.mosquitoDailyLimit)
         || result.mosquitoDailyLimit < 1 || result.mosquitoDailyLimit > 3))
         fail('请指定牧场好友，并设置每天放蚊子 1 至 3 次');
