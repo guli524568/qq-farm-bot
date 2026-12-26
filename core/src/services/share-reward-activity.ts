@@ -131,6 +131,34 @@ function fail(code: string, message: string): never {
     throw Object.assign(new Error(message), { code });
 }
 
+// 1.18.3.29_20261223：有福同享按礼包分享，需携带礼包 item_uid/item_id。
+const WINTER_WISH_SHARE_ACTIVITY_ID = '2026122204';
+
+function shareLinkAvailable(row: any): boolean {
+    const limit = toNum(row?.claimLimit);
+    return limit <= 0 || toNum(row?.claimedCount) < limit;
+}
+
+function selectShareLink(instance: any, state: any, input: any) {
+    const links = Array.isArray(state.itemLinks) ? state.itemLinks : [];
+    const inputUid = input?.itemUid ?? input?.item_uid;
+    const inputId = input?.itemId ?? input?.item_id;
+    if (inputUid !== undefined && inputUid !== null && String(inputUid).trim() !== '') {
+        const uid = String(inputUid).trim();
+        const id = inputId !== undefined && inputId !== null ? String(inputId).trim() : '';
+        const found = links.find((row: any) => row.itemUid === uid && (!id || row.itemId === id));
+        if (!found) fail('SHARE_REWARD_ITEM_NOT_FOUND', '未找到该有福同享礼包，请刷新后重试');
+        if (!shareLinkAvailable(found)) fail('SHARE_REWARD_ITEM_FULL', '该有福同享礼包已被领完');
+        return found;
+    }
+    if (instance.activityId === WINTER_WISH_SHARE_ACTIVITY_ID) {
+        const available = links.find((row: any) => shareLinkAvailable(row) && row.itemUid && row.itemUid !== '0');
+        if (!available) fail('SHARE_REWARD_NO_GIFT', '暂无可分享的有福同享礼包，每购买 50 张祈愿券可获得 1 个');
+        return available;
+    }
+    return null;
+}
+
 function instanceFor(activityId: unknown) {
     const instance = instances.find(entry => entry.activityId === String(activityId));
     return instance || fail('INVALID_SHARE_REWARD_ACTIVITY', '未知的快乐不独享活动');
@@ -170,6 +198,17 @@ async function loadShareRewardActivity(instance: any) {
     const active = startTime <= now && endTime > now;
     let rules: string[] = [];
     try { rules = JSON.parse(Buffer.from(head.extra || []).toString('utf8')).tips.txt.filter((v: any) => typeof v === 'string').map((v: string) => v.replace(/<[^>]+>/g, '')); } catch {}
+    const itemLinks = (entry?.share_reward?.item_links || []).map((row: any) => ({
+        itemId: String(row.item_id ?? '0'),
+        itemUid: String(row.item_uid ?? '0'),
+        claimedCount: toNum(row.claimed_count),
+        claimLimit: toNum(row.claim_limit),
+    }));
+    const availableLinkCount = itemLinks.filter(shareLinkAvailable).length;
+    const isWinterWishShare = instance.activityId === WINTER_WISH_SHARE_ACTIVITY_ID;
+    const canShare = active && (isWinterWishShare
+        ? itemLinks.some((row: any) => shareLinkAvailable(row) && row.itemUid && row.itemUid !== '0')
+        : !summary.daily.first_share_awarded);
     return {
         id: instance.activityId, title: instance.title, icon: instance.icon,
         serverTime: now * 1000, startTime: startTime * 1000, endTime: endTime * 1000, active, rules,
@@ -178,14 +217,9 @@ async function loadShareRewardActivity(instance: any) {
         claimedCount: toNum(summary.daily.claimed_count), claimLimit: toNum(summary.daily.claim_limit),
         poolClaimedCount: toNum(summary.my_pool?.claimed_count), poolClaimLimit: toNum(summary.my_pool?.claim_limit),
         canClaimDaily: active && !summary.daily.daily_reward_claimed,
-        canShare: active && !summary.daily.first_share_awarded, firstShareAwarded: !!summary.daily.first_share_awarded,
+        canShare, firstShareAwarded: !!summary.daily.first_share_awarded,
         canResolve: active && toNum(summary.daily.claimed_count) < toNum(summary.daily.claim_limit),
-        itemLinks: (entry?.share_reward?.item_links || []).map((row: any) => ({
-            itemId: String(row.item_id ?? '0'),
-            itemUid: String(row.item_uid ?? '0'),
-            claimedCount: toNum(row.claimed_count),
-            claimLimit: toNum(row.claim_limit),
-        })),
+        itemLinks, availableLinkCount,
         canClaimMilestones: active && (summary.milestones || []).some((v: any) => toNum(v.state) === 2),
         milestones: (summary.milestones || []).map((v: any) => ({ id: String(v.tier_id), threshold: toNum(v.threshold), state: toNum(v.state), rewards: (v.rewards || []).map(reward) })),
     };
@@ -198,13 +232,14 @@ async function performOperation(activityId: unknown, action: string, input: any)
     const state = await getShareRewardActivity(instance.activityId);
     if (!state.active) fail('SHARE_REWARD_ENDED', '活动尚未开放或已经结束');
     if (action === 'daily' && !state.canClaimDaily) fail('HAPPY_DAILY_CLAIMED', '今日快乐值已领取');
-    // 快乐不独享：首次分享奖励只能领一次；雪乡围炉-有福同享：同一活动可重复生成分享码。
-    if (action === 'share' && !state.canShare && instance.allowRepeatShare !== true) fail('HAPPY_SHARE_CLAIMED', '今日分享奖励已领取');
+    // 快乐不独享：首次分享奖励只能领一次；雪乡围炉-有福同享：按可用礼包重复分享。
+    if (action === 'share' && instance.activityId !== WINTER_WISH_SHARE_ACTIVITY_ID && !state.canShare && instance.allowRepeatShare !== true) fail('HAPPY_SHARE_CLAIMED', '今日分享奖励已领取');
     if (action === 'milestones' && !state.canClaimMilestones) fail('HAPPY_MILESTONE_UNAVAILABLE', '当前没有可领取的档位奖励');
     const arkToken = action === 'resolve' ? extractArkToken(instance.activityId, input) : '';
+    const shareLink = action === 'share' ? selectShareLink(instance, state, input) : null;
     const params = action === 'logs'
         ? { page: -1, page_size: 100, tab: input?.tab === 0 ? 0 : 1 }
-        : (action === 'resolve' ? { ark_token: arkToken } : {});
+        : (action === 'resolve' ? { ark_token: arkToken } : (shareLink ? { item_uid: shareLink.itemUid, item_id: shareLink.itemId } : {}));
     const sendWithCommand = async (cmd: number) => {
         const body = types.AutumnOperateRequest.encode({ activity_id: instance.activityId, operate_type: cmd, [operation.field]: params }).finish();
         const response = await sendMsgAsync('gamepb.activitypb.ActivityService', 'Operate', body);
@@ -242,6 +277,10 @@ async function performOperation(activityId: unknown, action: string, input: any)
         // 分享码沿用客户端 ARK 数据结构，由好友面板解析出 ark_token 后领取。
         const shareCode = shareCodeFromArk(rawResult.ark);
         result = { granted_score: result.granted_score || '0' };
+        if (shareLink) {
+            result.itemUid = shareLink.itemUid;
+            result.itemId = shareLink.itemId;
+        }
         if (shareCode) result.shareCode = shareCode;
     }
     if (action === 'resolve') {

@@ -34,6 +34,20 @@ test('雪乡围炉玩法页与官方素材齐全', () => {
   assert.match(page, /const logsError = ref\(''\)/)
   assert.match(page, /logsError\.value = errorText\(err\)/)
   assert.match(page, /点击上方「我领取的」或「我分享的」查看记录/)
+  // 同步 li 最新修复：单抽 10 券、十连 100 券，按可用有福同享礼包分享。
+  assert.match(page, /祈愿券不足（单抽需 10 张）/)
+  assert.match(page, /祈愿券不足（十连需 100 张）/)
+  assert.match(page, /消耗祈愿券 ×10/)
+  assert.match(page, /消耗祈愿券 ×100/)
+  assert.match(page, /暂无可分享的有福同享礼包，每购买 50 张祈愿券可获得 1 个/)
+  assert.match(page, /:disabled="!!shareDisabledReason \|\| pending\['share:share'\]"/)
+  for (const asset of [
+    '../public/activity-assets/qingmei/icon.png',
+    '../public/activity-assets/chuanshu/icon.png',
+    '../public/activity-assets/winter-wish/icon_skinLottery.png',
+  ]) {
+    assert.ok(existsSync(new URL(asset, import.meta.url)), `缺少活动图标 ${asset}`)
+  }
   for (const asset of [
     'icon_skinLottery.png',
     'img_SkinLotteryCoreWinSure_title.png',

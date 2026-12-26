@@ -3,7 +3,7 @@ import type { ActivityDirectoryItemDto } from '@/stores/activity-center'
 import { storeToRefs } from 'pinia'
 import { computed, onUnmounted, ref, watch } from 'vue'
 import api from '@/api'
-import { activityHasGameplay } from '@/components/activity/gameplays'
+import { activityHasGameplay, inferGameplayKey } from '@/components/activity/gameplays'
 import BaseButton from '@/components/ui/BaseButton.vue'
 import { useAccountStore } from '@/stores/account'
 import { normalizeActivityDirectory, useActivityCenterStore } from '@/stores/activity-center'
@@ -279,13 +279,13 @@ function activityDisplayName(activity: ActivityDirectoryItemDto) {
   return activity.gameplayKey === 'pet' ? '萌宠日记' : activity.name
 }
 const ACTIVITY_ICON_OVERRIDES: Array<{ ids?: string[], names?: string[], keywords?: string[], gameplayKey?: string, icon: string }> = [
-  { ids: ['2026121700', '2026121701', '2026121702'], names: ['琼酿换万金', '青酿换万金'], keywords: ['琼酿', '青酿'], gameplayKey: 'qingmei', icon: '/activity-assets/archive/liqueur.png' },
+  { ids: ['2026121700', '2026121701', '2026121702'], names: ['琼酿换万金', '青酿换万金'], keywords: ['琼酿', '青酿'], gameplayKey: 'qingmei', icon: '/activity-assets/qingmei/icon.png' },
   { ids: ['2026121600', '2026121601', '2026121602', '2026121603', '2026111800', '2026111801'], names: ['邀友兑好礼', '故友重逢'], keywords: ['邀友', '故友'], icon: '/activity-assets/friend-recall/icon.png' },
   { names: ['雪乡祈愿', '冬日祈愿'], keywords: ['雪乡祈愿', '冬日祈愿'], icon: '/activity-assets/snow-hearth/wish-ticket.png' },
   { names: ['有福同享'], keywords: ['有福同享', '福同享'], icon: '/activity-assets/snow-hearth/bless.png' },
-  { names: ['雪乡围炉', '梦幻雪乡', '雪乡奇遇'], keywords: ['雪乡', '围炉', '冰雪', '雪落'], icon: '/activity-assets/snow-hearth/icon.png' },
+  { names: ['雪乡围炉', '梦幻雪乡', '雪乡奇遇'], keywords: ['雪乡', '围炉', '冰雪', '雪落'], icon: '/activity-assets/winter-wish/icon_skinLottery.png' },
   { names: ['千星游记'], keywords: ['千星'], gameplayKey: 'stellar', icon: '/activity-center/stellar/star-sand.png' },
-  { names: ['川蜀纪行'], keywords: ['川蜀'], icon: '/activity-assets/chuanshu/journey-icon.png' },
+  { names: ['川蜀纪行'], keywords: ['川蜀'], icon: '/activity-assets/chuanshu/icon.png' },
   { names: ['牧歌初启'], keywords: ['牧歌'], gameplayKey: 'muge', icon: '/activity-assets/muge/icon.png' },
   { names: ['以薯换福'], keywords: ['以薯换福', '红薯'], gameplayKey: 'yishuhuanfu', icon: '/activity-assets/maple-market/entry.png' },
   { names: ['奶茶热销中'], keywords: ['奶茶'], gameplayKey: 'milk', icon: '/activity-assets/milk-tea/logo.png' },
@@ -305,7 +305,16 @@ function activityIconSrc(activity: ActivityDirectoryItemDto) {
     || entry.names?.includes(name)
     || entry.keywords?.some(keyword => name.includes(keyword))
   ))
-  return override?.icon || ''
+  if (override?.icon)
+    return override.icon
+  const gameplayKey = activity.gameplayKey || inferGameplayKey(activity)
+  if (gameplayKey === 'winterwish')
+    return '/activity-assets/winter-wish/icon_skinLottery.png'
+  if (gameplayKey === 'qingmei')
+    return '/activity-assets/qingmei/icon.png'
+  if (gameplayKey === 'chuanshu')
+    return '/activity-assets/chuanshu/icon.png'
+  return ''
 }
 const shortDateFormatter = new Intl.DateTimeFormat('zh-CN', { month: '2-digit', day: '2-digit' })
 function formatShortPeriod(activity: ActivityDirectoryItemDto) {
