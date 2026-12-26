@@ -1,12 +1,20 @@
 {
   "major": 3,
-  "minor": 76,
+  "minor": 77,
   "patch": 0,
-  "build": 578,
-  "version": "3.76.0",
-  "updatedAt": "2026-12-25T07:07:30.825Z",
-  "lastCommit": "535dbb36",
+  "build": 579,
+  "version": "3.77.0",
+  "updatedAt": "2026-12-26T03:22:57.682Z",
+  "lastCommit": "807ac20e",
   "history": [
+    {
+      "version": "3.77.0",
+      "build": 579,
+      "date": "2026-12-26",
+      "summary": "雪乡围炉完整适配、牧场随机放蚊子与多项优化",
+      "commit": "807ac20e",
+      "type": "minor"
+    },
     {
       "version": "3.76.0",
       "build": 578,
